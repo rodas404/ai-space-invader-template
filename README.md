@@ -86,12 +86,12 @@ Fill in before submitting.
 
 | Number | Name | E-mail |
 |---|---|---|
-| | | |
-| | | |
-| | | |
+| 138336 | Rodrigo Bernarda | rodrigo.bernarda@ua.pt|
+| 115776 | Ricardo Fonseca| |
 
-- Group number:
-- Course and academic year:
+
+- Group number: G07
+- Course and academic year: Master Degree in Informatics Engineering, 1st year
 
 ## Agent Architecture
 Fill in: describe the agent your group built. Keep each answer short and concrete.
