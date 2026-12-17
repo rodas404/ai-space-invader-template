@@ -3,6 +3,8 @@
 import argparse
 import csv
 import json
+import os
+import sys
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -11,14 +13,15 @@ from typing import Any
 
 import matplotlib
 
-matplotlib.use("Agg")
+if "matplotlib.pyplot" not in sys.modules and not os.environ.get("MPLBACKEND"):
+    matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle
 
-from experiments.common import METHODS, SEARCH_SEEDS
+from experiments.common import METHODS, SEARCH_SEEDS, read_episode_csv, refuse_existing
 from server.logic import SpaceInvaders
 
 
@@ -153,16 +156,16 @@ def _plot_forest(
 
 
 def save_figure(fig: plt.Figure, output: Path) -> None:
-    fig.savefig(output, metadata={"Date": None})
+    with matplotlib.rc_context({"svg.hashsalt": output.stem}):
+        fig.savefig(output, metadata={"Date": None})
     plt.close(fig)
 
 
 def plot_evaluation(evaluation_dir: Path, output_dir: Path) -> None:
     """Compare game-seed distributions after averaging search runs within each seed."""
     groups = defaultdict(list)
-    with (evaluation_dir / "test.csv").open(newline="", encoding="utf-8") as file:
-        for row in csv.DictReader(file):
-            groups[row["policy"], int(row["game_seed"])].append(row)
+    for row in read_episode_csv(evaluation_dir / "test.csv"):
+        groups[row["policy"], row["game_seed"]].append(row)
 
     policies = _ordered_policies(name for name, _ in groups)
     seeds = sorted({seed for _, seed in groups})
@@ -174,7 +177,7 @@ def plot_evaluation(evaluation_dir: Path, output_dir: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(width, 3.6), layout="constrained")
     for ax, metric, title in zip(axes, metrics, titles):
         values = [
-            [mean(float(row[metric]) for row in groups[name, seed]) for seed in seeds]
+            [mean(row[metric] for row in groups[name, seed]) for seed in seeds]
             for name in policies
         ]
         artists = ax.boxplot(
@@ -257,13 +260,15 @@ def plot_collision(output_dir: Path) -> None:
 
 def plot_survival(evaluation_dir: Path, output_dir: Path) -> None:
     """Plot the long game seeds for the manual weights and search seed 7 of each method."""
-    with (evaluation_dir / "survival.csv").open(newline="", encoding="utf-8") as file:
-        reader = csv.DictReader(file)
-        if "life_lost_steps" not in (reader.fieldnames or []):
-            raise ValueError("Regenerate survival.csv with experiments.evaluate --survival-only")
-        rows = [row for row in reader if row["policy"] == "manual" or row["search_seed"] == "7"]
+    survival_path = evaluation_dir / "survival.csv"
+    with survival_path.open(newline="", encoding="utf-8") as file:
+        fieldnames = csv.DictReader(file).fieldnames or []
+    if "life_lost_steps" not in fieldnames:
+        raise ValueError("Regenerate survival.csv with experiments.evaluate --survival-only")
+    all_rows = read_episode_csv(survival_path)
+    rows = [row for row in all_rows if row["policy"] == "manual" or row["search_seed"] == 7]
 
-    seeds = sorted({int(row["game_seed"]) for row in rows})
+    seeds = sorted({row["game_seed"] for row in rows})
     if not seeds:
         raise ValueError("No matching survival rows found for manual weights or search seed 7")
     present_policies = {row["policy"] for row in rows}
@@ -272,13 +277,13 @@ def plot_survival(evaluation_dir: Path, output_dir: Path) -> None:
     axes = np.atleast_1d(axes)
     legend_entries: dict[str, Any] = {}
     for ax, seed in zip(axes, seeds):
-        games = {row["policy"]: row for row in rows if int(row["game_seed"]) == seed}
+        games = {row["policy"]: row for row in rows if row["game_seed"] == seed}
         for name in example_policies:
             row = games.get(name)
             if row is None:
                 continue
             losses = [int(step) for step in row["life_lost_steps"].split(";") if step]
-            frames = [0, *losses, int(row["max_steps"])]
+            frames = [0, *losses, row["max_steps"]]
             lives = [*range(INITIAL_LIVES, INITIAL_LIVES - 1 - len(losses), -1), INITIAL_LIVES - len(losses)]
             style = "--" if name == "manual" else "-"
             (line,) = ax.step(
@@ -361,6 +366,7 @@ def _parse_replication_summary(
         seeds = [int(seed) for seed in combined["search_seeds"]]
         block2_seeds = {int(seed) for seed in new_pairs["search_seeds"]}
         block1_seeds = set(seeds) - block2_seeds
+        seeds = [seed for seed in seeds if seed in block1_seeds] + [seed for seed in seeds if seed not in block1_seeds]
         values = {int(seed): float(val) for seed, val in combined["difference_minutes_by_search_seed"].items()}
         b2_lo, b2_hi = new_pairs["ci95"]
         comb_lo, comb_hi = combined["ci95"]
@@ -485,7 +491,22 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("results/figures"))
     parser.add_argument("--survival-holdout-dir", type=Path, default=Path("results/survival_holdout"))
     parser.add_argument("--replication-dir", type=Path, default=Path("results/random_replication_extended/evaluation"))
+    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing figures in --output-dir.")
     args = parser.parse_args()
+
+    if args.output_dir.exists() and not args.output_dir.is_dir():
+        parser.error(f"--output-dir exists and is not a directory: {args.output_dir}")
+    output_paths = [
+        args.output_dir / name
+        for name in ("evaluation.svg", "paired_scores.svg", "training.svg", "collision.svg", "survival.svg")
+    ]
+    if (args.survival_holdout_dir / "summary.json").is_file():
+        output_paths.append(args.output_dir / "survival_holdout.svg")
+    if (args.replication_dir / "summary.json").is_file():
+        output_paths.append(args.output_dir / "random_replication.svg")
+    if not args.overwrite:
+        refuse_existing(parser, output_paths)
+
     args.output_dir.mkdir(parents=True, exist_ok=True)
     plot_evaluation(args.evaluation_dir, args.output_dir)
     plot_paired_scores(args.evaluation_dir, args.output_dir)

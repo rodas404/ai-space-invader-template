@@ -1,5 +1,6 @@
 """Shared constants, policy loading, CSV I/O, bootstrap helpers, and parallel runners."""
 
+import argparse
 import asyncio
 import csv
 import logging
@@ -83,6 +84,24 @@ def read_episode_csv(path: Path) -> list[dict[str, Any]]:
                 parsed[column] = int(value) if value != "" else None
             rows.append(parsed)
         return rows
+
+
+def infer_max_steps(rows: Sequence[dict[str, Any]], default: int) -> int:
+    """Return the single max_steps shared by all rows, or ``default`` when there are none."""
+    values = {int(row["max_steps"]) for row in rows if row.get("max_steps") not in (None, "")}
+    if not values:
+        return default
+    if len(values) > 1:
+        raise ValueError(f"Mixed max_steps values in rows: {sorted(values)}")
+    return next(iter(values))
+
+
+def refuse_existing(parser: argparse.ArgumentParser, paths: Iterable[Path]) -> None:
+    """Exit with a usage error if any output path already exists."""
+    existing = [path for path in paths if path.exists()]
+    if existing:
+        joined = ", ".join(str(path) for path in existing)
+        parser.error(f"output file(s) already exist (pass --overwrite to replace): {joined}")
 
 
 def bootstrap_indices(

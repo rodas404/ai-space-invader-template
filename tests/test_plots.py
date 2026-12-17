@@ -1,10 +1,14 @@
 """Smoke and regression tests for figure generation in experiments.plots."""
 
+import contextlib
 import csv
+import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from experiments import plots
 
@@ -107,6 +111,66 @@ class TestPlots(unittest.TestCase):
             (bad_dir / "summary.json").write_text(json.dumps({"unexpected": True}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 plots.plot_random_replication(bad_dir, out_dir)
+
+    def test_collision_svg_is_deterministic_across_calls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d1 = Path(tmp) / "run1"
+            d2 = Path(tmp) / "run2"
+            d1.mkdir()
+            d2.mkdir()
+            plots.plot_collision(d1)
+            plots.plot_collision(d2)
+            self.assertEqual((d1 / "collision.svg").read_bytes(), (d2 / "collision.svg").read_bytes())
+
+    def test_plot_survival_header_only_missing_life_lost_steps_raises(self) -> None:
+        header = "policy,search_seed,agent_seed,max_steps,game_seed,score,waves_cleared,lives_lost,steps,stop_reason,first_life_lost_step\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = Path(tmp) / "src"
+            out_dir = Path(tmp) / "out"
+            src_dir.mkdir()
+            out_dir.mkdir()
+            (src_dir / "survival.csv").write_text(header, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Regenerate survival.csv"):
+                plots.plot_survival(src_dir, out_dir)
+
+    def test_plot_random_replication_groups_non_contiguous_blocks(self) -> None:
+        summary = {
+            "new_pairs": {
+                "search_seeds": [107, 117],
+                "mean_difference_minutes": 10.0,
+                "ci95": [1.0, 19.0],
+            },
+            "combined_pairs": {
+                "search_seeds": [107, 37, 117, 47],
+                "mean_difference_minutes": 8.0,
+                "ci95": [0.5, 15.5],
+                "difference_minutes_by_search_seed": {"107": 12.0, "37": 5.0, "117": 8.0, "47": 7.0},
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            rep_dir = Path(tmp) / "rep"
+            out_dir = Path(tmp) / "out"
+            rep_dir.mkdir()
+            out_dir.mkdir()
+            (rep_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            plots.plot_random_replication(rep_dir, out_dir)
+            self._assert_nonempty_svg(out_dir / "random_replication.svg")
+
+    def test_main_overwrite_guard_and_file_output_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            file_target = root / "not_a_dir"
+            file_target.write_text("x", encoding="utf-8")
+            with patch.object(sys, "argv", ["plots", "--output-dir", str(file_target)]):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    plots.main()
+
+            out_dir = root / "figs"
+            out_dir.mkdir()
+            (out_dir / "evaluation.svg").write_text("<svg/>", encoding="utf-8")
+            with patch.object(sys, "argv", ["plots", "--output-dir", str(out_dir)]):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    plots.main()
 
 
 if __name__ == "__main__":

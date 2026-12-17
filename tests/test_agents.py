@@ -440,6 +440,29 @@ class TestScriptedAgent(unittest.IsolatedAsyncioTestCase):
             MOVE_EAST,
         )
 
+    def test_elapsed_seconds_drop_clears_stale_target_after_live_reset(self) -> None:
+        agent = ScriptedAgent()
+        s1 = _make_state(
+            player_x=5.0,
+            wave=1,
+            lives=3,
+            aliens=[_make_alien(0, 5.0, 8.0), _make_alien(1, 8.0, 8.0)],
+        )
+        s1["elapsed_seconds"] = 2.0
+        self.assertEqual(agent.select_action(s1), SHOOT)
+        self.assertEqual(agent.target_index, 0)
+
+        # Simulate live viewer RESET back to wave 1, lives 3 with elapsed_seconds=0.0.
+        s2 = _make_state(
+            player_x=5.0,
+            wave=1,
+            lives=3,
+            aliens=[_make_alien(0, 3.75, 8.0), _make_alien(1, 6.0, 8.0)],
+        )
+        s2["elapsed_seconds"] = 0.0
+        self.assertEqual(agent.select_action(s2), MOVE_EAST)
+        self.assertEqual(agent.target_index, 1)
+
     async def test_committed_scripted_csv_parity(self) -> None:
         rows = read_episode_csv(REPO_ROOT / "results" / "evaluation" / "test.csv")
         expected = next(row for row in rows if row["policy"] == "scripted" and row["game_seed"] == 2100)

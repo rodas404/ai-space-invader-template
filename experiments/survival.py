@@ -13,39 +13,42 @@ import numpy as np
 from experiments.common import (
     BOOTSTRAP_SAMPLES,
     BOOTSTRAP_SEED,
+    FPS,
     FRAMES_PER_MINUTE,
     METHODS,
     Policy,
-    SEARCH_SEEDS as SEARCH_SEEDS,
     SURVIVAL_STEPS,
     bootstrap_indices,
+    infer_max_steps,
     load_policies,
     paired_bootstrap_ci,
     read_episode_csv,
+    refuse_existing,
     run_phase,
     write_csv,
 )
 
 GAME_SEEDS = tuple(range(2300, 2330))
-FPS = 30
 
 
-def _infer_max_steps(rows: Sequence[dict[str, Any]], default: int) -> int:
-    values = {int(row["max_steps"]) for row in rows if "max_steps" in row and row["max_steps"] is not None}
-    if not values:
-        return default
-    if len(values) > 1:
-        raise ValueError(f"Mixed max_steps values in rows: {sorted(values)}")
-    return next(iter(values))
+def _validate_unique_rows(rows: Sequence[dict[str, Any]]) -> None:
+    """Reject duplicate (policy, search_seed, game_seed) survival rows."""
+    seen: set[tuple[str, int | None, int]] = set()
+    for row in rows:
+        key = (row["policy"], row["search_seed"], row["game_seed"])
+        if key in seen:
+            raise ValueError(f"Duplicate survival row for key {key}")
+        seen.add(key)
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Estimate restricted mean survival and bootstrap six paired game-seed contrasts."""
     if not rows:
         raise ValueError("Cannot summarize empty survival rows")
+    _validate_unique_rows(rows)
     game_seeds = sorted({row["game_seed"] for row in rows})
     search_seeds = sorted({row["search_seed"] for row in rows if row["search_seed"] is not None})
-    max_steps = _infer_max_steps(rows, SURVIVAL_STEPS)
+    max_steps = infer_max_steps(rows, SURVIVAL_STEPS)
 
     groups: dict[tuple[str, int], list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -98,54 +101,63 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def summarize_by_search_seed(
-    rows: list[dict[str, Any]],
-    *,
-    methods: Sequence[str] = METHODS,
-    search_seeds: Sequence[int] | None = None,
-) -> list[dict[str, Any]]:
+def summarize_by_search_seed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Summarize paired training-horizon survival differences per method and search seed."""
     if not rows:
         raise ValueError("Cannot summarize empty survival rows")
+    _validate_unique_rows(rows)
     game_seeds = sorted({row["game_seed"] for row in rows})
-    seeds_to_use = (
-        tuple(search_seeds)
-        if search_seeds is not None
-        else tuple(sorted({row["search_seed"] for row in rows if row["search_seed"] is not None}))
-    )
-    if not methods or not seeds_to_use:
+    search_seeds = sorted({row["search_seed"] for row in rows if row["search_seed"] is not None})
+    if not search_seeds:
+        return []
+
+    available = {(row["policy"], row["search_seed"]) for row in rows}
+    pairs = [
+        (method, search_seed)
+        for method in METHODS
+        for search_seed in search_seeds
+        if (method, search_seed) in available and (f"{method}_long", search_seed) in available
+    ]
+    if not pairs:
         return []
 
     steps = {(row["policy"], row["search_seed"], row["game_seed"]): row["steps"] for row in rows}
     indices = bootstrap_indices(len(game_seeds))
-    comparisons = len(methods) * len(seeds_to_use)
+    comparisons = len(pairs)
     analysis_rows: list[dict[str, Any]] = []
-    for method in methods:
-        for search_seed in seeds_to_use:
-            short_steps = np.array([steps[method, search_seed, game_seed] for game_seed in game_seeds])
-            long_steps = np.array([steps[f"{method}_long", search_seed, game_seed] for game_seed in game_seeds])
-            delta = (long_steps - short_steps) / FRAMES_PER_MINUTE
-            ci95, ci95_bonf = paired_bootstrap_ci(delta, indices, bonferroni_comparisons=comparisons)
-            analysis_rows.append({
-                "method": method,
-                "search_seed": search_seed,
-                "game_seed_start": game_seeds[0],
-                "game_seed_end": game_seeds[-1],
-                "paired_games": len(game_seeds),
-                "bootstrap_seed": BOOTSTRAP_SEED,
-                "bootstrap_samples": BOOTSTRAP_SAMPLES,
-                "bonferroni_comparisons": comparisons,
-                "mean_minutes_training_2": float(short_steps.mean() / FRAMES_PER_MINUTE),
-                "mean_minutes_training_10": float(long_steps.mean() / FRAMES_PER_MINUTE),
-                "mean_difference_minutes": float(delta.mean()),
-                "ci95_low": ci95[0],
-                "ci95_high": ci95[1],
-                "ci95_bonferroni_low": ci95_bonf[0],
-                "ci95_bonferroni_high": ci95_bonf[1],
-                "wins": int(np.count_nonzero(delta > 0)),
-                "ties": int(np.count_nonzero(delta == 0)),
-                "losses": int(np.count_nonzero(delta < 0)),
-            })
+    for method, search_seed in pairs:
+        missing = [
+            (policy, search_seed, game_seed)
+            for game_seed in game_seeds
+            for policy in (method, f"{method}_long")
+            if (policy, search_seed, game_seed) not in steps
+        ]
+        if missing:
+            raise ValueError(f"Missing paired survival rows for {(method, search_seed)}: {missing[:3]}")
+        short_steps = np.array([steps[method, search_seed, game_seed] for game_seed in game_seeds])
+        long_steps = np.array([steps[f"{method}_long", search_seed, game_seed] for game_seed in game_seeds])
+        delta = (long_steps - short_steps) / FRAMES_PER_MINUTE
+        ci95, ci95_bonf = paired_bootstrap_ci(delta, indices, bonferroni_comparisons=comparisons)
+        analysis_rows.append({
+            "method": method,
+            "search_seed": search_seed,
+            "game_seed_start": game_seeds[0],
+            "game_seed_end": game_seeds[-1],
+            "paired_games": len(game_seeds),
+            "bootstrap_seed": BOOTSTRAP_SEED,
+            "bootstrap_samples": BOOTSTRAP_SAMPLES,
+            "bonferroni_comparisons": comparisons,
+            "mean_minutes_training_2": float(short_steps.mean() / FRAMES_PER_MINUTE),
+            "mean_minutes_training_10": float(long_steps.mean() / FRAMES_PER_MINUTE),
+            "mean_difference_minutes": float(delta.mean()),
+            "ci95_low": ci95[0],
+            "ci95_high": ci95[1],
+            "ci95_bonferroni_low": ci95_bonf[0],
+            "ci95_bonferroni_high": ci95_bonf[1],
+            "wins": int(np.count_nonzero(delta > 0)),
+            "ties": int(np.count_nonzero(delta == 0)),
+            "losses": int(np.count_nonzero(delta < 0)),
+        })
     return analysis_rows
 
 
@@ -185,10 +197,7 @@ def main() -> None:
         else [survival_path, summary_path, analysis_path]
     )
     if not args.overwrite:
-        existing = [path for path in output_paths if path.exists()]
-        if existing:
-            joined = ", ".join(str(path) for path in existing)
-            parser.error(f"output file(s) already exist (pass --overwrite to replace): {joined}")
+        refuse_existing(parser, output_paths)
 
     if args.from_csv is not None:
         rows = read_episode_csv(args.from_csv)

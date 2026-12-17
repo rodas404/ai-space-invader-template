@@ -12,7 +12,7 @@ from statistics import mean
 import numpy as np
 
 from agents.weighted_agent import WeightedAgent, Weights
-from experiments.common import METHODS, init_worker, write_csv
+from experiments.common import METHODS, init_worker, refuse_existing, write_csv
 from experiments.episode import EpisodeResult, run_episode_sync
 
 TRAIN_SEEDS = (*range(20), 42)
@@ -50,13 +50,8 @@ def measure(
 ) -> tuple[float, int]:
     """Evaluate weights across ``seeds`` and return the mean score and total steps."""
     tasks = [(weights, seed, max_steps) for seed in seeds]
-    results = executor.map(_run_seed_episode, tasks) if executor is not None else map(_run_seed_episode, tasks)
-    scores: list[int] = []
-    steps = 0
-    for result in results:
-        scores.append(result.score)
-        steps += result.steps
-    return mean(scores), steps
+    results = list(executor.map(_run_seed_episode, tasks) if executor is not None else map(_run_seed_episode, tasks))
+    return mean(result.score for result in results), sum(result.steps for result in results)
 
 
 def propose_weights(rng: np.random.Generator, center: Weights | None = None) -> Weights:
@@ -193,8 +188,10 @@ def main() -> None:
         parser.error(f"--method de needs at least {DE_POPULATION_SIZE + 1} samples")
 
     output_dir = args.output_dir or Path("results/training") / args.method / str(args.search_seed)
-    if not args.overwrite and ((output_dir / "weights.json").exists() or (output_dir / "training.csv").exists()):
-        parser.error(f"output already exists in {output_dir} (pass --overwrite to replace)")
+    if output_dir.exists() and not output_dir.is_dir():
+        parser.error(f"--output-dir exists and is not a directory: {output_dir}")
+    if not args.overwrite:
+        refuse_existing(parser, (output_dir / "weights.json", output_dir / "training.csv"))
 
     winner, trials = train(
         args.samples,

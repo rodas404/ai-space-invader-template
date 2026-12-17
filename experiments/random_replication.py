@@ -15,16 +15,19 @@ from experiments.common import (
     BOOTSTRAP_SAMPLES,
     BOOTSTRAP_SEED,
     FRAMES_PER_MINUTE,
+    SEARCH_SEEDS,
     Policy,
     SURVIVAL_STEPS,
     TEST_STEPS,
+    infer_max_steps,
     read_episode_csv,
+    refuse_existing,
     run_phase,
     two_way_bootstrap_ci,
     write_csv,
 )
 
-ORIGINAL_SEEDS = (7, 17, 27)
+ORIGINAL_SEEDS = SEARCH_SEEDS
 REPLICATION_SEEDS = (37, 47, 57, 67, 77, 87, 97)
 FIRST_BLOCK_SEEDS = ORIGINAL_SEEDS + REPLICATION_SEEDS
 NEW_SEEDS = (107, 117, 127, 137, 147, 157, 167, 177, 187, 197, 207, 217, 227)
@@ -53,6 +56,17 @@ def load_policies(
     return policies
 
 
+def _validate_unique_rows(rows: Sequence[dict[str, Any]], label: str) -> None:
+    """Reject duplicate (policy, search_seed, game_seed) rows or mixed max_steps."""
+    seen: set[tuple[str, int | None, int]] = set()
+    for row in rows:
+        key = (row["policy"], row["search_seed"], row["game_seed"])
+        if key in seen:
+            raise ValueError(f"Duplicate {label} row for key {key}")
+        seen.add(key)
+    infer_max_steps(rows, 0)
+
+
 def paired_differences(
     rows: Sequence[dict[str, Any]],
     metric: str,
@@ -60,7 +74,21 @@ def paired_differences(
     game_seeds: Sequence[int] = GAME_SEEDS,
 ) -> np.ndarray:
     """Align the two horizons by search seed and game seed."""
-    values = {(row["policy"], row["search_seed"], row["game_seed"]): row[metric] for row in rows}
+    values: dict[tuple[str, int | None, int], Any] = {}
+    for row in rows:
+        key = (row["policy"], row["search_seed"], row["game_seed"])
+        if key in values:
+            raise ValueError(f"Duplicate row for key {key}")
+        values[key] = row[metric]
+    missing = [
+        (horizon, search_seed, game_seed)
+        for search_seed in search_seeds
+        for game_seed in game_seeds
+        for horizon in ("long", "short")
+        if (horizon, search_seed, game_seed) not in values
+    ]
+    if missing:
+        raise ValueError(f"Missing paired rows for metric {metric!r}: {missing[:3]}")
     return np.array([
         [values["long", search_seed, game_seed] - values["short", search_seed, game_seed] for game_seed in game_seeds]
         for search_seed in search_seeds
@@ -81,13 +109,18 @@ def summarize_policy_metrics(
         for row in survival_rows
         if row["policy"] == policy and (allowed_seeds is None or row["search_seed"] in allowed_seeds)
     ]
-    scores = [
-        row["score"]
+    score_rows = [
+        row
         for row in test_rows
         if row["policy"] == policy and (allowed_seeds is None or row["search_seed"] in allowed_seeds)
     ]
-    if not games or not scores:
+    if not games or not score_rows:
         raise ValueError(f"Missing evaluation rows for policy {policy!r}")
+    game_keys = {(row["search_seed"], row["game_seed"]) for row in games}
+    score_keys = {(row["search_seed"], row["game_seed"]) for row in score_rows}
+    if len(games) != len(game_keys) or len(score_rows) != len(score_keys) or game_keys != score_keys:
+        raise ValueError(f"Mismatched or duplicate keys between test and survival for policy {policy!r}")
+    scores = [row["score"] for row in score_rows]
     return {
         "games": len(games),
         "mean_survival_minutes": mean(row["steps"] for row in games) / FRAMES_PER_MINUTE,
@@ -119,7 +152,14 @@ def summarize(
     root: Path = ROOT,
 ) -> dict[str, Any]:
     """Estimate the replication contrast with uncertainty over both paired seed dimensions."""
+    if not test or not survival:
+        raise ValueError("Cannot summarize empty test or survival rows")
+    _validate_unique_rows(test, "test")
+    _validate_unique_rows(survival, "survival")
     game_seeds = sorted({row["game_seed"] for row in survival})
+    test_seeds = sorted({row["game_seed"] for row in test})
+    if test_seeds != game_seeds:
+        raise ValueError("Mismatched game_seeds between test and survival")
     survival_deltas = paired_differences(survival, "steps", FIRST_BLOCK_SEEDS, game_seeds) / FRAMES_PER_MINUTE
     score_deltas = paired_differences(test, "score", FIRST_BLOCK_SEEDS, game_seeds)
     replicate = np.isin(FIRST_BLOCK_SEEDS, REPLICATION_SEEDS)
@@ -224,7 +264,14 @@ def summarize_extended(
     extended_root: Path = EXTENDED_ROOT,
 ) -> dict[str, Any]:
     """Report the new block, the combined estimate, the manual reference and training cost."""
+    if not test or not survival:
+        raise ValueError("Cannot summarize empty test or survival rows")
+    _validate_unique_rows(test, "test")
+    _validate_unique_rows(survival, "survival")
     game_seeds = sorted({row["game_seed"] for row in survival})
+    test_seeds = sorted({row["game_seed"] for row in test})
+    if test_seeds != game_seeds:
+        raise ValueError("Mismatched game_seeds between test and survival")
     return {
         "game_seeds": game_seeds,
         "bootstrap_seed": BOOTSTRAP_SEED,
@@ -236,12 +283,20 @@ def summarize_extended(
     }
 
 
+def _resolve_root(explicit: Path | None, default: Path, from_csv_dir: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    if from_csv_dir is not None and (from_csv_dir.parent / "training_short").is_dir():
+        return from_csv_dir.parent
+    return default
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate the frozen random-search replication.")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--extended", action="store_true", help="Extend the evaluation to 20 search seed pairs.")
-    parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--extended-root", type=Path, default=EXTENDED_ROOT)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--extended-root", type=Path)
     parser.add_argument("--training-dir", type=Path, default=Path("results/training/random"))
     parser.add_argument("--long-training-dir", type=Path, default=Path("results/training_long/random"))
     parser.add_argument("--prior-evaluation-dir", type=Path)
@@ -257,8 +312,10 @@ def main() -> None:
     if args.workers < 1:
         parser.error("--workers must be at least 1")
 
-    prior_eval_dir = args.prior_evaluation_dir or (args.root / "evaluation")
-    output_dir = args.output_dir or ((args.extended_root if args.extended else args.root) / "evaluation")
+    root = _resolve_root(args.root, ROOT, None if args.extended else args.from_csv_dir)
+    extended_root = _resolve_root(args.extended_root, EXTENDED_ROOT, args.from_csv_dir if args.extended else None)
+    prior_eval_dir = args.prior_evaluation_dir or (root / "evaluation")
+    output_dir = args.output_dir or ((extended_root if args.extended else root) / "evaluation")
     if output_dir.exists() and not output_dir.is_dir():
         parser.error(f"--output-dir exists and is not a directory: {output_dir}")
 
@@ -267,10 +324,7 @@ def main() -> None:
     summary_path = output_dir / "summary.json"
     output_paths = [summary_path] if args.from_csv_dir is not None else [test_path, survival_path, summary_path]
     if not args.overwrite:
-        existing = [path for path in output_paths if path.exists()]
-        if existing:
-            joined = ", ".join(str(path) for path in existing)
-            parser.error(f"output file(s) already exist (pass --overwrite to replace): {joined}")
+        refuse_existing(parser, output_paths)
 
     if args.from_csv_dir is not None:
         source_test = args.from_csv_dir / "test.csv"
@@ -282,8 +336,8 @@ def main() -> None:
     else:
         policies = load_policies(
             args.extended,
-            root=args.root,
-            extended_root=args.extended_root,
+            root=root,
+            extended_root=extended_root,
             original_short_dir=args.training_dir,
             original_long_dir=args.long_training_dir,
         )
@@ -293,9 +347,9 @@ def main() -> None:
         survival.extend(run_phase("survival", policies, GAME_SEEDS, SURVIVAL_STEPS, args.workers))
 
     summary = (
-        summarize_extended(test, survival, extended_root=args.extended_root)
+        summarize_extended(test, survival, extended_root=extended_root)
         if args.extended
-        else summarize(test, survival, root=args.root)
+        else summarize(test, survival, root=root)
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     if args.from_csv_dir is None:

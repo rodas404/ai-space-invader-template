@@ -1,9 +1,13 @@
 """Unit and regression tests for the experiment simulation, training, and summary modules."""
 
+import contextlib
 import csv
+import io
 import json
 import logging
+import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,9 +19,10 @@ import numpy as np
 from agents.dummy_agent import DummyAgent
 from agents.scripted_agent import ScriptedAgent
 from agents.weighted_agent import WeightedAgent, Weights
-from experiments import evaluate, random_replication, survival, train as train_mod
+from experiments import episode as episode_mod, evaluate, random_replication, survival, train as train_mod
 from experiments.common import (
     Policy,
+    infer_max_steps,
     load_policies,
     make_agent,
     read_episode_csv,
@@ -102,6 +107,13 @@ class TestEpisodeModule(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.life_lost_steps), result.lives_lost)
         self.assertEqual(result.lives_lost, initial_lives - game.lives)
 
+    def test_episode_cli_rejects_negative_seeds(self) -> None:
+        for flag in ("--game-seed", "--agent-seed"):
+            with self.subTest(flag=flag):
+                with patch.object(sys, "argv", ["episode", flag, "-1"]):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        episode_mod.main()
+
 
 class TestCommonModule(unittest.TestCase):
     def test_write_csv_rejects_empty_rows(self) -> None:
@@ -153,6 +165,17 @@ class TestCommonModule(unittest.TestCase):
 
         with_baselines = load_policies(training_dir, include_baselines=True)
         self.assertEqual([p.name for p in with_baselines[:3]], ["dummy", "scripted", "manual"])
+
+    def test_infer_max_steps_handles_missing_null_string_and_mixed_values(self) -> None:
+        self.assertEqual(infer_max_steps([], 3600), 3600)
+        self.assertEqual(infer_max_steps([{"steps": 100}], 3600), 3600)
+        self.assertEqual(infer_max_steps([{"max_steps": None}, {"max_steps": ""}], 3600), 3600)
+        self.assertEqual(infer_max_steps([{"max_steps": None}, {"max_steps": 1800}], 3600), 1800)
+        res = infer_max_steps([{"max_steps": "3600"}], 120)
+        self.assertIs(type(res), int)
+        self.assertEqual(res, 3600)
+        with self.assertRaises(ValueError):
+            infer_max_steps([{"max_steps": 3600}, {"max_steps": 18000}], 3600)
 
 
 class TestTrainModule(unittest.TestCase):
@@ -262,6 +285,24 @@ class TestTrainModule(unittest.TestCase):
         self.assertEqual(trials[1].train_score, 100.0)
         self.assertEqual(trials[0].validation_score, 250.0)
 
+    def test_train_cli_rejects_file_output_dir_and_existing_outputs_before_training(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            file_target = root / "not_a_dir"
+            file_target.write_text("x", encoding="utf-8")
+
+            with patch.object(train_mod, "train", side_effect=AssertionError("train() should not run")):
+                with patch.object(sys, "argv", ["train", "--output-dir", str(file_target)]):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        train_mod.main()
+
+                out_dir = root / "out"
+                out_dir.mkdir()
+                (out_dir / "weights.json").write_text("{}", encoding="utf-8")
+                with patch.object(sys, "argv", ["train", "--output-dir", str(out_dir)]):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        train_mod.main()
+
 
 class TestEvaluateModule(unittest.TestCase):
     def test_summarize_test_single_game_seed_and_empty_error(self) -> None:
@@ -368,6 +409,57 @@ class TestEvaluateModule(unittest.TestCase):
                 committed = json.loads((base / "summary.json").read_text(encoding="utf-8"))
                 self.assertEqual(recomputed, committed)
 
+    def test_partial_long_cohort_and_empty_survival(self) -> None:
+        long_rows = read_episode_csv(REPO_ROOT / "results" / "evaluation_long" / "test.csv")
+        subset = [row for row in long_rows if row["policy"] in ("manual", "random", "random_long")]
+        summary = evaluate.summarize_test(subset)
+        pairs = {(row["policy"], row["reference"]) for row in summary["paired_score_differences"]}
+        self.assertEqual(pairs, {("random_long", "manual"), ("random_long", "random")})
+
+        with self.assertRaises(ValueError):
+            evaluate.summarize_survival([])
+
+    def test_cli_survival_only_overwrite_guard_file_output_dir_and_max_steps(self) -> None:
+        train_dir = REPO_ROOT / "results" / "training"
+        src_test = REPO_ROOT / "results" / "evaluation" / "test.csv"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            file_target = root / "file_target"
+            file_target.write_text("x", encoding="utf-8")
+
+            with patch.object(evaluate, "run_phase", side_effect=AssertionError("run_phase should not run")):
+                with patch.object(sys, "argv", ["evaluate", "--training-dir", str(train_dir), "--output-dir", str(file_target)]):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        evaluate.main()
+
+                out_dir = root / "eval"
+                out_dir.mkdir()
+                shutil.copy2(src_test, out_dir / "test.csv")
+                (out_dir / "survival.csv").write_text("placeholder\n", encoding="utf-8")
+                (out_dir / "summary.json").write_text("{}", encoding="utf-8")
+                with patch.object(
+                    sys,
+                    "argv",
+                    ["evaluate", "--training-dir", str(train_dir), "--output-dir", str(out_dir), "--survival-only"],
+                ):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        evaluate.main()
+
+                bad_dir = root / "bad_steps"
+                bad_dir.mkdir()
+                with src_test.open(newline="", encoding="utf-8") as handle:
+                    reader = csv.DictReader(handle)
+                    fieldnames = list(reader.fieldnames or ())
+                    bad_rows = [{**row, "max_steps": "120"} for row in reader]
+                write_csv(bad_dir / "test.csv", bad_rows)
+                with patch.object(
+                    sys,
+                    "argv",
+                    ["evaluate", "--training-dir", str(train_dir), "--output-dir", str(bad_dir), "--survival-only"],
+                ):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        evaluate.main()
+
 
 class TestSurvivalModule(unittest.TestCase):
     def test_empty_rows_rejected(self) -> None:
@@ -411,6 +503,17 @@ class TestSurvivalModule(unittest.TestCase):
                     self.assertEqual(computed_row[col], int(expected_row[col]))
                 else:
                     self.assertAlmostEqual(computed_row[col], float(expected_row[col]), places=12)
+
+    def test_duplicate_rows_rejected_and_two_minute_only_returns_empty_analysis(self) -> None:
+        holdout_rows = read_episode_csv(REPO_ROOT / "results" / "survival_holdout" / "survival.csv")
+        dup_rows = [*holdout_rows, dict(holdout_rows[0])]
+        with self.assertRaises(ValueError):
+            survival.summarize(dup_rows)
+        with self.assertRaises(ValueError):
+            survival.summarize_by_search_seed(dup_rows)
+
+        eval_survival = read_episode_csv(REPO_ROOT / "results" / "evaluation" / "survival.csv")
+        self.assertEqual(survival.summarize_by_search_seed(eval_survival), [])
 
 
 class TestRandomReplicationModule(unittest.TestCase):
@@ -481,6 +584,55 @@ class TestRandomReplicationModule(unittest.TestCase):
         )
         committed_ext = json.loads((ext_eval / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(recomputed_ext, committed_ext)
+
+    def test_rejects_duplicate_rows_and_mismatched_game_seeds(self) -> None:
+        ext_root = REPO_ROOT / "results" / "random_replication_extended"
+        ext_eval = ext_root / "evaluation"
+        test_rows = read_episode_csv(ext_eval / "test.csv")
+        surv_rows = read_episode_csv(ext_eval / "survival.csv")
+
+        with self.assertRaises(ValueError):
+            random_replication.paired_differences([*surv_rows, dict(surv_rows[-1])], "steps")
+        with self.assertRaises(ValueError):
+            random_replication.summarize_extended(test_rows, [*surv_rows, dict(surv_rows[-1])], extended_root=ext_root)
+        with self.assertRaises(ValueError):
+            random_replication.summarize_extended([*test_rows, dict(test_rows[-1])], surv_rows, extended_root=ext_root)
+
+        dropped_seed_test = [row for row in test_rows if row["game_seed"] != 2400]
+        with self.assertRaises(ValueError):
+            random_replication.summarize_extended(dropped_seed_test, surv_rows, extended_root=ext_root)
+
+    def test_cli_from_csv_dir_works_outside_repo_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            orig_cwd = Path.cwd()
+            try:
+                os.chdir(tmp_path)
+                for extra_args, rel_eval in (
+                    ([], "results/random_replication/evaluation"),
+                    (["--extended"], "results/random_replication_extended/evaluation"),
+                ):
+                    out_dir = tmp_path / rel_eval.replace("/", "_")
+                    src_eval = REPO_ROOT / rel_eval
+                    with patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "random_replication",
+                            *extra_args,
+                            "--from-csv-dir",
+                            str(src_eval),
+                            "--output-dir",
+                            str(out_dir),
+                        ],
+                    ):
+                        random_replication.main()
+                    self.assertEqual(
+                        (out_dir / "summary.json").read_text(encoding="utf-8"),
+                        (src_eval / "summary.json").read_text(encoding="utf-8"),
+                    )
+            finally:
+                os.chdir(orig_cwd)
 
 
 if __name__ == "__main__":

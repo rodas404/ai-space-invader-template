@@ -20,7 +20,7 @@
    python3 -m pip install -e ".[plots]"
    ```
 
-2. **Run the test suite** (68 unit and regression tests, including offline-vs-server state parity at 1× and 4× speed):
+2. **Run the test suite** (83 unit and regression tests, including offline-vs-server state parity at 1× and 4× speed):
 
    ```bash
    python3 -m unittest discover -s tests
@@ -33,7 +33,7 @@
    python3 -m agents.weighted_agent --weights results/training_long/random/17/weights.json
    ```
 
-   - `server.server` accepts `--host` (`0.0.0.0`), `--port` (`8765`), `--seed` (`None`), `--fps` (`30`), and `--speed` (`1`); the web viewer also provides a live `Speed` toggle (`1×`, `2×`, `4×`, `8×`) and elapsed timer.
+   - `server.server` accepts `--host` (`0.0.0.0`), `--port` (`8765`), `--seed` (`None`), `--fps` (`30`), and `--speed` (`1`, `2`, `4`, or `8`; default `1`); the web viewer also provides a live `Speed` toggle (`1×`, `2×`, `4×`, `8×`) and elapsed timer.
    - `agents.dummy_agent`, `agents.scripted_agent`, and `agents.weighted_agent` accept `--uri` / `-u` (`ws://localhost:8765/ws`); `agents.weighted_agent` also accepts `--weights`.
 
 4. **Reproduce single episodes, summaries, figures, full evaluations, and training** (write outputs to a temporary directory so committed results stay intact):
@@ -459,3 +459,5 @@ Observed output: `Exiting Manual Agent...` followed by `[{'action': 'move', 'dir
 * **Python version mismatch.** The original `pyproject.toml` (commit `e332975`) permits Python 3.10. In a Python 3.10 environment, `python3 -m pip install --dry-run "numpy>=2.4.6"` cannot resolve that dependency. This fork requires Python 3.11 or newer.
 * **Alien counter.** Play to the start of wave 3 with `python3 -m agents.manual_agent`. The display reads `15 / 10` because `agents/manual_agent.py:54` fixes the denominator at 10.
 * **Logging on import.** In a fresh interpreter, run `python3 -c "import logging, agents.base_agent; print(logging.getLogger().level)"`. The root level changes from the default `WARNING` (30) to `INFO` (20) because `agents/base_agent.py:12` calls `basicConfig` when the root logger has no handlers.
+* **Restart after Game Over (`upstream server/server.py`).** In upstream `server/server.py` (commit `a3cf53e`, lines `57–64` and `89–94`), Game Over returns the server to `LOBBY` with `game.game_over = True` and `player_id` still set, while `on_start_sim()` sets `state = RUNNING` without calling `game.reset_game()`; clicking **Start** immediately triggers Game Over again on the next tick until **Reset** is pressed. This fork fixes `on_start_sim()` in `server/server.py` to reset before restarting.
+* **Unhandled reset messages (`agents/base_agent.py`).** `aigf.main.handler` sends `{"type": "reset"}` to connected agents on `RESET`, but `agents/base_agent.py:29-39` only handles `"setup"`, `"state"`, and `"update"`, silently dropping reset notifications so stateful agents receive no reset callback.

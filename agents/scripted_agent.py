@@ -58,17 +58,25 @@ class ScriptedAgent(BaseAgent):
         super().__init__(server_uri)
         self.target_index: int | None = None
         self.round_state: tuple[int, int] | None = None
+        self.last_elapsed: float | None = None
 
     def reset(self) -> None:
         """Clear tracked target and round state between episodes."""
         self.target_index = None
         self.round_state = None
+        self.last_elapsed = None
 
     def select_action(self, state: dict[str, Any] | None) -> dict[str, str] | None:
         """Keep tracking the current target until another is clearly closer."""
         if not state or state["game_over"] or not state["aliens"]:
             self.reset()
             return None
+
+        elapsed = state.get("elapsed_seconds")
+        if elapsed is not None:
+            if self.last_elapsed is not None and elapsed < self.last_elapsed:
+                self.reset()
+            self.last_elapsed = elapsed
 
         round_state = (state["wave"], state["lives"])
         aliens = state["aliens"]

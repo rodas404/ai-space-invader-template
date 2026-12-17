@@ -1,7 +1,6 @@
 """Evaluate the frozen agents on held-out Space Invaders seeds."""
 
 import argparse
-from collections.abc import Sequence
 import json
 from pathlib import Path
 from statistics import mean, stdev
@@ -12,61 +11,23 @@ import numpy as np
 from experiments.common import (
     BOOTSTRAP_SAMPLES,
     BOOTSTRAP_SEED,
-    DUMMY_SEED,
     METRICS,
     METHODS,
-    Policy,
-    SEARCH_SEEDS,
     SURVIVAL_STEPS,
     TEST_STEPS,
     bootstrap_indices,
+    infer_max_steps,
     load_policies,
     paired_bootstrap_ci,
     read_episode_csv,
+    refuse_existing,
     run_phase,
-    run_trial,
     write_csv,
 )
-
-__all__ = [
-    "BOOTSTRAP_SAMPLES",
-    "BOOTSTRAP_SEED",
-    "DUMMY_SEED",
-    "LONG_TEST_SEED_START",
-    "METRICS",
-    "METHODS",
-    "Policy",
-    "SEARCH_SEEDS",
-    "SURVIVAL_SEED_COUNT",
-    "SURVIVAL_STEPS",
-    "TEST_SEEDS",
-    "TEST_STEPS",
-    "bootstrap_indices",
-    "load_policies",
-    "main",
-    "paired_bootstrap_ci",
-    "read_episode_csv",
-    "read_test_csv",
-    "run_phase",
-    "run_trial",
-    "summarize_survival",
-    "summarize_test",
-    "write_csv",
-]
 
 TEST_SEEDS = tuple(range(2100, 2130))
 LONG_TEST_SEED_START = 2200
 SURVIVAL_SEED_COUNT = 3
-read_test_csv = read_episode_csv
-
-
-def _infer_max_steps(rows: Sequence[dict[str, Any]], default: int) -> int:
-    values = {int(row["max_steps"]) for row in rows if "max_steps" in row and row["max_steps"] is not None}
-    if not values:
-        return default
-    if len(values) > 1:
-        raise ValueError(f"Mixed max_steps values in rows: {sorted(values)}")
-    return next(iter(values))
 
 
 def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -75,7 +36,7 @@ def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
         raise ValueError("Cannot summarize empty test rows")
     policies = tuple(dict.fromkeys(row["policy"] for row in rows))
     seeds = sorted({row["game_seed"] for row in rows})
-    max_steps = _infer_max_steps(rows, TEST_STEPS)
+    max_steps = infer_max_steps(rows, TEST_STEPS)
     groups: dict[tuple[str, int], list[dict[str, Any]]] = {(name, seed): [] for name in policies for seed in seeds}
     for row in rows:
         groups[row["policy"], row["game_seed"]].append(row)
@@ -96,7 +57,7 @@ def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
         }
         scores_by_seed[name] = np.asarray(averages["score"])
 
-    if all(f"{method}_long" in policies for method in METHODS):
+    if any(f"{method}_long" in policies for method in METHODS):
         raw_comparisons = [(f"{method}_long", reference) for method in METHODS for reference in ("manual", method)]
     else:
         raw_comparisons = [(method, "manual") for method in METHODS] + [("local", "random"), ("de", "random")]
@@ -148,6 +109,8 @@ def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def summarize_survival(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Count first-life losses and distinguish censored games from Game Over."""
+    if not rows:
+        raise ValueError("Cannot summarize empty survival rows")
     policies = {}
     for name in dict.fromkeys(row["policy"] for row in rows):
         games = [row for row in rows if row["policy"] == name]
@@ -161,7 +124,7 @@ def summarize_survival(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "game_overs": sum(row["stop_reason"] == "game_over" for row in games),
         }
     seeds = sorted({row["game_seed"] for row in rows})
-    max_steps = _infer_max_steps(rows, SURVIVAL_STEPS)
+    max_steps = infer_max_steps(rows, SURVIVAL_STEPS)
     return {"game_seeds": seeds, "max_steps": max_steps, "policies": policies}
 
 
@@ -187,15 +150,15 @@ def main() -> None:
     output_dir = args.output_dir
     if output_dir is None:
         output_dir = Path("results/evaluation_long" if args.long_training_dir else "results/evaluation")
+    if output_dir.exists() and not output_dir.is_dir():
+        parser.error(f"--output-dir exists and is not a directory: {output_dir}")
 
     test_path = output_dir / "test.csv"
     survival_path = output_dir / "survival.csv"
     summary_path = output_dir / "summary.json"
-    if not args.overwrite and not args.survival_only:
-        existing = [path for path in (test_path, survival_path, summary_path) if path.exists()]
-        if existing:
-            joined = ", ".join(str(path) for path in existing)
-            parser.error(f"output file(s) already exist (pass --overwrite to replace): {joined}")
+    output_paths = (survival_path, summary_path) if args.survival_only else (test_path, survival_path, summary_path)
+    if not args.overwrite:
+        refuse_existing(parser, output_paths)
 
     policies = load_policies(args.training_dir, args.long_training_dir)
     if args.survival_only:
@@ -206,6 +169,8 @@ def main() -> None:
         actual = {(row["policy"], row["search_seed"], row["game_seed"]) for row in test}
         if actual != expected or len(test) != len(expected):
             parser.error("test.csv does not match the requested agents and seeds")
+        if any(row["max_steps"] != TEST_STEPS for row in test):
+            parser.error(f"test.csv max_steps must equal {TEST_STEPS}")
     else:
         test = run_phase("test", policies, test_seeds, TEST_STEPS, args.workers)
     survival = run_phase("survival", policies, test_seeds[:SURVIVAL_SEED_COUNT], SURVIVAL_STEPS, args.workers)

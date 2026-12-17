@@ -160,6 +160,10 @@ def main() -> None:
     parser.add_argument("--weights", type=Path, help="JSON weights for the weighted agent.")
     args = parser.parse_args()
 
+    if args.game_seed < 0:
+        parser.error("--game-seed must be nonnegative")
+    if args.agent_seed < 0:
+        parser.error("--agent-seed must be nonnegative")
     if args.max_steps < 1:
         parser.error("--max-steps must be at least 1")
     if args.fps < 1:

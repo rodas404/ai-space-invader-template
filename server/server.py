@@ -44,10 +44,12 @@ class SpaceInvadersGameServer(interface.GameInterface):
             fps: Simulation frames per second.
             speed: Initial viewer playback speed multiplier.
         """
+        if seed is not None and seed < 0:
+            raise ValueError("seed must be nonnegative")
         if fps < 1:
             raise ValueError("fps must be at least 1")
-        if speed < 1:
-            raise ValueError("speed must be at least 1")
+        if type(speed) is not int or speed not in VIEWER_SPEEDS:
+            raise ValueError(f"speed must be one of {VIEWER_SPEEDS}")
         super().__init__(is_real_time=True, fps=fps * speed, static_dirs=[str(VIEWER_DIR)])
         self.speed = speed
         self.game = logic.SpaceInvaders(fps=fps, seed=seed)
@@ -74,6 +76,8 @@ class SpaceInvadersGameServer(interface.GameInterface):
         Only start the simulation if an agent is connected.
         """
         if self.player_id is not None:
+            if self.game.game_over:
+                self.game.reset_game()
             self.state = interface.GameState.RUNNING
         else:
             log.warning("Cannot start simulation: no agent connected.")
@@ -179,10 +183,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--fps", "-f", type=int, default=DEFAULT_FPS, help="Simulation frames per second")
     parser.add_argument("--speed", type=int, default=1, help="Playback multiplier (default: 1)")
     args = parser.parse_args(argv)
+    if args.seed is not None and args.seed < 0:
+        parser.error("--seed must be nonnegative")
     if args.fps < 1:
         parser.error("--fps must be at least 1")
-    if args.speed < 1:
-        parser.error("--speed must be at least 1")
+    if args.speed not in VIEWER_SPEEDS:
+        parser.error(f"--speed must be one of {VIEWER_SPEEDS}")
     return args
 
 
