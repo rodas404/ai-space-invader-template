@@ -13,7 +13,8 @@ const resetBtn = document.getElementById('reset-btn');
 
 const speedBtn = document.getElementById('speed-btn');
 const speedValue = document.getElementById('speed-value');
-const speeds = [1, 2, 4, 8];
+const DEFAULT_SPEEDS = [1, 2, 4, 8];
+let speeds = DEFAULT_SPEEDS;
 let latestState;
 let renderPending = false;
 
@@ -65,6 +66,9 @@ client.onUpdate = (data) => {
 function render() {
     renderPending = false;
     const data = latestState;
+    if (Array.isArray(data.speeds) && data.speeds.length > 0) {
+        speeds = data.speeds;
+    }
     speedValue.textContent = data.speed + '\u00d7';
     speedBtn.disabled = false;
     scoreEl.innerText = data.score;
@@ -74,11 +78,11 @@ function render() {
     const seconds = Math.floor(data.elapsed_seconds);
     const minutes = String(Math.floor(seconds / 60)).padStart(2, '0');
     elapsedEl.textContent = minutes + ':' + String(seconds % 60).padStart(2, '0');
-    
+
     const state = data._framework.state;
-    statusEl.innerText = data.game_over ? 'Game over' : state;
+    statusEl.innerText = data.game_over ? 'GAME OVER' : state;
     statusEl.className = 'badge ' + (state === 'RUNNING' ? 'badge-running' : 'badge-lobby');
-    
+
     draw(data);
 }
 
@@ -86,6 +90,7 @@ startBtn.onclick = () => client.sendCommand('START');
 resetBtn.onclick = () => client.sendCommand('RESET');
 
 speedBtn.onclick = () => {
+    if (!latestState) return;
     const nextSpeed = speeds.find(speed => speed > latestState.speed) ?? speeds[0];
     client.sendAction({ action: 'set_speed', speed: nextSpeed });
 };

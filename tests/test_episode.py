@@ -5,7 +5,7 @@ from typing import Any
 
 from agents.scripted_agent import ScriptedAgent
 from experiments.episode import run_episode
-from server.server import SpaceInvadersGameServer
+from server.server import SpaceInvadersGameServer, VIEWER_PLAYER_ID
 
 
 class RecordingAgent(ScriptedAgent):
@@ -62,3 +62,40 @@ class TestEpisodeParity(unittest.IsolatedAsyncioTestCase):
 
         await server.on_reset_sim()
         self.assertEqual(server.get_state()["elapsed_seconds"], 0)
+
+    async def test_get_state_includes_supported_speeds(self) -> None:
+        server = SpaceInvadersGameServer(seed=42)
+        self.assertEqual(server.get_state()["speeds"], [1, 2, 4, 8])
+
+    async def test_tick_uses_fixed_physics_timestep_regardless_of_dt(self) -> None:
+        for speed in (1, 4):
+            with self.subTest(speed=speed):
+                server = SpaceInvadersGameServer(seed=42, speed=speed)
+                await server.on_player_connect(1)
+                await server.tick(99.0)
+                self.assertAlmostEqual(server.game.time_elapsed, 1 / 30)
+                self.assertAlmostEqual(server.get_state()["elapsed_seconds"], 1 / 30)
+
+    async def test_set_speed_in_lobby_sets_dirty_state_and_validates_inputs(self) -> None:
+        server = SpaceInvadersGameServer(seed=42)
+        self.assertFalse(server.consume_dirty_state())
+
+        await server.process_action(VIEWER_PLAYER_ID, {"action": "set_speed", "speed": 4})
+        self.assertEqual(server.speed, 4)
+        self.assertEqual(server.fps, 120)
+        self.assertTrue(server.consume_dirty_state())
+        self.assertFalse(server.consume_dirty_state())
+
+        for player_id, bad_speed in (
+            (VIEWER_PLAYER_ID, 99),
+            (VIEWER_PLAYER_ID, 0),
+            (VIEWER_PLAYER_ID, True),
+            (VIEWER_PLAYER_ID, "2"),
+            (VIEWER_PLAYER_ID, None),
+            (1, 2),
+        ):
+            with self.subTest(player_id=player_id, bad_speed=bad_speed):
+                await server.process_action(player_id, {"action": "set_speed", "speed": bad_speed})
+                self.assertEqual(server.speed, 4)
+                self.assertEqual(server.fps, 120)
+                self.assertFalse(server.consume_dirty_state())

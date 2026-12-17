@@ -23,9 +23,28 @@ body {
     box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
 }
 
-h1 {
-    color: #88c0d0; /* Nord8 */
+h1.game-title {
+    color: var(--nord8);
+    font-size: 2.2rem;
+    text-align: center;
     margin-top: 0;
+    margin-bottom: 20px;
+}
+
+#score {
+    color: var(--nord8);
+}
+
+#lives {
+    color: var(--nord11);
+}
+
+#wave {
+    color: var(--nord14);
+}
+
+#high_score {
+    color: var(--nord13);
 }
 
 #status-bar {

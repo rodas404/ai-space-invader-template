@@ -1,9 +1,10 @@
 """Optimize Space Invaders action weights without gradients."""
 
 import argparse
-import asyncio
-import csv
 import json
+from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import mean
@@ -11,7 +12,8 @@ from statistics import mean
 import numpy as np
 
 from agents.weighted_agent import WeightedAgent, Weights
-from experiments.episode import run_episode
+from experiments.common import METHODS, init_worker, write_csv
+from experiments.episode import EpisodeResult, run_episode_sync
 
 TRAIN_SEEDS = (*range(20), 42)
 VALIDATION_SEEDS = range(1000, 1010)
@@ -35,11 +37,23 @@ class Trial:
     validation_steps: int | None = None
 
 
-async def measure(weights: Weights, seeds: range | tuple[int, ...], max_steps: int) -> tuple[float, int]:
-    scores = []
+def _run_seed_episode(task: tuple[Weights, int, int]) -> EpisodeResult:
+    weights, seed, max_steps = task
+    return run_episode_sync(WeightedAgent(weights), seed, max_steps)
+
+
+def measure(
+    weights: Weights,
+    seeds: Sequence[int],
+    max_steps: int,
+    executor: ProcessPoolExecutor | None = None,
+) -> tuple[float, int]:
+    """Evaluate weights across ``seeds`` and return the mean score and total steps."""
+    tasks = [(weights, seed, max_steps) for seed in seeds]
+    results = executor.map(_run_seed_episode, tasks) if executor is not None else map(_run_seed_episode, tasks)
+    scores: list[int] = []
     steps = 0
-    for seed in seeds:
-        result = await run_episode(WeightedAgent(weights), seed, max_steps)
+    for result in results:
         scores.append(result.score)
         steps += result.steps
     return mean(scores), steps
@@ -47,7 +61,7 @@ async def measure(weights: Weights, seeds: range | tuple[int, ...], max_steps: i
 
 def propose_weights(rng: np.random.Generator, center: Weights | None = None) -> Weights:
     """Sample the full search space or a bounded neighborhood around the best weights."""
-    values = {}
+    values: dict[str, float] = {}
     for name, (lower, upper) in WEIGHT_RANGES.items():
         if center is not None:
             current = getattr(center, name)
@@ -66,7 +80,7 @@ def differential_candidate(rng: np.random.Generator, population: list[Trial], ta
     cross = rng.random(len(WEIGHT_RANGES)) < DE_CROSSOVER_RATE
     cross[rng.integers(len(WEIGHT_RANGES))] = True
 
-    values = {}
+    values: dict[str, float] = {}
     for index, (name, (lower, upper)) in enumerate(WEIGHT_RANGES.items()):
         value = getattr(population[target].weights, name)
         if cross[index]:
@@ -77,72 +91,119 @@ def differential_candidate(rng: np.random.Generator, population: list[Trial], ta
     return Weights(**values)
 
 
-async def train(
-    samples: int, search_seed: int, max_steps: int, *, method: str = "random"
+def train(
+    samples: int,
+    search_seed: int,
+    max_steps: int,
+    *,
+    method: str = "random",
+    workers: int = 1,
+    progress: Callable[[str], None] | None = None,
 ) -> tuple[Trial, list[Trial]]:
     """Use training scores to guide the search and validation scores to select the winner."""
+    if method not in METHODS:
+        raise ValueError(f"Unknown method: {method!r}")
+    if samples < 1:
+        raise ValueError("samples must be at least 1")
+    if max_steps < 1:
+        raise ValueError("max_steps must be at least 1")
+    if search_seed < 0:
+        raise ValueError("search_seed must be nonnegative")
+    if workers < 1:
+        raise ValueError("workers must be at least 1")
+    if method == "de" and samples <= DE_POPULATION_SIZE:
+        raise ValueError(f"method 'de' needs at least {DE_POPULATION_SIZE + 1} samples")
+
     rng = np.random.default_rng(search_seed)
     manual_weights = Weights()
-    score, steps = await measure(manual_weights, TRAIN_SEEDS, max_steps)
-    best = Trial(0, manual_weights, score, steps)
-    trials = [best]
-    print(f"Candidate 0/{samples} | training mean {best.train_score:.1f}", flush=True)
+    executor_cm: AbstractContextManager[ProcessPoolExecutor | None] = (
+        ProcessPoolExecutor(max_workers=workers, initializer=init_worker)
+        if workers > 1
+        else nullcontext()
+    )
 
-    population: list[Trial] = []
-    generation: list[Trial] = []
-    for index in range(1, samples + 1):
-        if method == "de" and len(population) == DE_POPULATION_SIZE:
-            target = len(generation)
-            weights = differential_candidate(rng, population, target)
-        else:
-            center = best.weights if method == "local" else None
-            weights = propose_weights(rng, center)
+    with executor_cm as executor:
+        score, steps = measure(manual_weights, TRAIN_SEEDS, max_steps, executor)
+        best = Trial(0, manual_weights, score, steps)
+        trials = [best]
+        if progress is not None:
+            progress(f"Candidate 0/{samples} | training mean {best.train_score:.1f}")
 
-        score, steps = await measure(weights, TRAIN_SEEDS, max_steps)
-        trial = Trial(index, weights, score, steps)
-        trials.append(trial)
-        if trial.train_score > best.train_score:
-            best = trial
-        print(f"Candidate {index}/{samples} | training mean {score:.1f}", flush=True)
-
-        if method == "de":
-            if len(population) < DE_POPULATION_SIZE:
-                population.append(trial)
+        population: list[Trial] = []
+        generation: list[Trial] = []
+        for index in range(1, samples + 1):
+            if method == "de" and len(population) == DE_POPULATION_SIZE:
+                target = len(generation)
+                weights = differential_candidate(rng, population, target)
             else:
-                parent = population[len(generation)]
-                generation.append(trial if trial.train_score > parent.train_score else parent)
-                if len(generation) == DE_POPULATION_SIZE:
-                    population, generation = generation, []
+                center = best.weights if method == "local" else None
+                weights = propose_weights(rng, center)
 
-    finalists = [trials[0], *sorted(trials[1:], key=lambda trial: trial.train_score, reverse=True)[:5]]
-    winner = finalists[0]
-    best_validation = float("-inf")
-    for trial in finalists:
-        score, steps = await measure(trial.weights, VALIDATION_SEEDS, max_steps)
-        trial.validation_score = score
-        trial.validation_steps = steps
-        if score > best_validation:
-            winner, best_validation = trial, score
-        print(f"Candidate {trial.candidate} | validation mean {score:.1f}", flush=True)
+            score, steps = measure(weights, TRAIN_SEEDS, max_steps, executor)
+            trial = Trial(index, weights, score, steps)
+            trials.append(trial)
+            if trial.train_score > best.train_score:
+                best = trial
+            if progress is not None:
+                progress(f"Candidate {index}/{samples} | training mean {score:.1f}")
+
+            if method == "de":
+                if len(population) < DE_POPULATION_SIZE:
+                    population.append(trial)
+                else:
+                    parent = population[len(generation)]
+                    generation.append(trial if trial.train_score > parent.train_score else parent)
+                    if len(generation) == DE_POPULATION_SIZE:
+                        population, generation = generation, []
+
+        finalists = [trials[0], *sorted(trials[1:], key=lambda trial: trial.train_score, reverse=True)[:5]]
+        winner = finalists[0]
+        best_validation = float("-inf")
+        for trial in finalists:
+            score, steps = measure(trial.weights, VALIDATION_SEEDS, max_steps, executor)
+            trial.validation_score = score
+            trial.validation_steps = steps
+            if score > best_validation:
+                winner, best_validation = trial, score
+            if progress is not None:
+                progress(f"Candidate {trial.candidate} | validation mean {score:.1f}")
 
     return winner, trials
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train the weighted agent with derivative-free search.")
-    parser.add_argument("--method", choices=("random", "local", "de"), default="random")
+    parser.add_argument("--method", choices=METHODS, default="random")
     parser.add_argument("--samples", type=int, default=32, help="Number of proposed weight combinations.")
     parser.add_argument("--search-seed", type=int, default=7)
     parser.add_argument("--max-steps", type=int, default=3600)
+    parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--output-dir", type=Path, help="Destination for the CSV and weights JSON.")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite existing training.csv or weights.json in --output-dir.",
+    )
     args = parser.parse_args()
     if args.samples < 1 or args.max_steps < 1 or args.search_seed < 0:
         parser.error("--samples and --max-steps must be positive, and --search-seed must be nonnegative")
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
     if args.method == "de" and args.samples <= DE_POPULATION_SIZE:
         parser.error(f"--method de needs at least {DE_POPULATION_SIZE + 1} samples")
 
     output_dir = args.output_dir or Path("results/training") / args.method / str(args.search_seed)
-    winner, trials = asyncio.run(train(args.samples, args.search_seed, args.max_steps, method=args.method))
+    if not args.overwrite and ((output_dir / "weights.json").exists() or (output_dir / "training.csv").exists()):
+        parser.error(f"output already exists in {output_dir} (pass --overwrite to replace)")
+
+    winner, trials = train(
+        args.samples,
+        args.search_seed,
+        args.max_steps,
+        method=args.method,
+        workers=args.workers,
+        progress=lambda msg: print(msg, flush=True),
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     rows = [
         {
@@ -159,10 +220,7 @@ def main() -> None:
         }
         for trial in trials
     ]
-    with (output_dir / "training.csv").open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv(output_dir / "training.csv", rows)
 
     (output_dir / "weights.json").write_text(
         json.dumps(asdict(winner.weights), indent=2) + "\n", encoding="utf-8"
@@ -172,4 +230,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

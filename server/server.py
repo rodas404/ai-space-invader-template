@@ -27,6 +27,8 @@ DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 DEFAULT_FPS = 30
 VIEWER_SPEEDS = (1, 2, 4, 8)
+VIEWER_PLAYER_ID = 0
+IDLE_POLL_INTERVAL = 0.05
 
 
 class SpaceInvadersGameServer(interface.GameInterface):
@@ -40,13 +42,17 @@ class SpaceInvadersGameServer(interface.GameInterface):
         Args:
             seed: Seed of the game random generator; ``None`` uses system entropy.
             fps: Simulation frames per second.
+            speed: Initial viewer playback speed multiplier.
         """
+        if fps < 1:
+            raise ValueError("fps must be at least 1")
         if speed < 1:
             raise ValueError("speed must be at least 1")
         super().__init__(is_real_time=True, fps=fps * speed, static_dirs=[str(VIEWER_DIR)])
         self.speed = speed
         self.game = logic.SpaceInvaders(fps=fps, seed=seed)
         self.player_id: int | None = None
+        self._state_dirty = False
 
     async def on_player_connect(self, player_id: int) -> None:
         log.info(f"Player {player_id} connected.")
@@ -82,13 +88,14 @@ class SpaceInvadersGameServer(interface.GameInterface):
     async def process_action(self, player_id: int, action: dict[str, Any]) -> None:
         log.debug(f"Processing action from {player_id}: {action}")
 
-        if player_id == 0 and action.get("action") == "set_speed":
+        if player_id == VIEWER_PLAYER_ID and action.get("action") == "set_speed":
             speed = action.get("speed")
             if type(speed) is int and speed in VIEWER_SPEEDS:
                 self.speed = speed
                 self.fps = self.game.fps * speed
+                self._state_dirty = True
             return
-        
+
         # System/Frontend commands (like start_sim, stop_sim, reset_sim)
         # are handled natively by the new framework scaffolding.
 
@@ -102,9 +109,17 @@ class SpaceInvadersGameServer(interface.GameInterface):
             elif act_type == "shoot":
                 self.game.shoot_laser()
 
+    def consume_dirty_state(self) -> bool:
+        """Returns whether state changed outside ticks and resets the dirty flag."""
+        dirty = self._state_dirty
+        self._state_dirty = False
+        return dirty
+
     async def tick(self, dt: float) -> None:
         if self.state == interface.GameState.RUNNING and self.player_id is not None:
-            self.game.update(dt if self.speed == 1 else 1 / self.game.fps)
+            # Simulation physics use a fixed 1 / game.fps timestep independent of viewer playback speed.
+            self.game.update(1 / self.game.fps)
+            self._state_dirty = False
             if self.game.game_over:
                 log.info("Game Over!")
                 self.state = interface.GameState.LOBBY
@@ -113,6 +128,7 @@ class SpaceInvadersGameServer(interface.GameInterface):
         state = self.game.get_state()
         state["player_id"] = self.player_id
         state["speed"] = self.speed
+        state["speeds"] = list(VIEWER_SPEEDS)
         state["elapsed_seconds"] = self.game.time_elapsed
         return state
 
@@ -123,6 +139,9 @@ class SpaceInvadersGameServer(interface.GameInterface):
         }
 
 async def serve_game(server: SpaceInvadersGameServer, host: str, port: int) -> None:
+    """Runs the WebSocket/HTTP server and real-time simulation loop."""
+    # Bypass aigf.main.run_app(): its game_loop computes dt = 1.0 / game_instance.fps
+    # once outside the loop, so it would ignore dynamic server.fps speed changes.
     manager = ConnectionManager(server)
     handle_client = partial(handler, game_instance=server, manager=manager)
     serve_http = partial(process_request, game_instance=server)
@@ -132,12 +151,16 @@ async def serve_game(server: SpaceInvadersGameServer, host: str, port: int) -> N
         log.info("Serving Space Invaders on %s:%s", host, port)
         while True:
             started = clock.time()
-            interval = 1 / server.fps
             if server.state == interface.GameState.RUNNING:
+                interval = 1 / server.fps
                 await server.tick(interval)
                 await manager.broadcast_all()
-
-            await asyncio.sleep(max(0.0, interval - (clock.time() - started)))
+                server.consume_dirty_state()
+                await asyncio.sleep(max(0.0, interval - (clock.time() - started)))
+            else:
+                if server.consume_dirty_state():
+                    await manager.broadcast_all()
+                await asyncio.sleep(IDLE_POLL_INTERVAL)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -147,7 +170,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         argv: Arguments to parse; ``None`` reads ``sys.argv``.
 
     Returns:
-        The parsed options: host, port, seed and fps.
+        The parsed options: host, port, seed, fps and speed.
     """
     parser = argparse.ArgumentParser(description="Space Invaders Game Server")
     parser.add_argument("--host", "-H", type=str, default=DEFAULT_HOST, help="Host address")
@@ -156,6 +179,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--fps", "-f", type=int, default=DEFAULT_FPS, help="Simulation frames per second")
     parser.add_argument("--speed", type=int, default=1, help="Playback multiplier (default: 1)")
     args = parser.parse_args(argv)
+    if args.fps < 1:
+        parser.error("--fps must be at least 1")
     if args.speed < 1:
         parser.error("--speed must be at least 1")
     return args
