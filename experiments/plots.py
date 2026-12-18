@@ -21,6 +21,7 @@ import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle
 
+from agents.weighted_agent import load_weights
 from experiments.common import METHODS, SEARCH_SEEDS, read_episode_csv, refuse_existing
 from server.logic import SpaceInvaders
 
@@ -484,6 +485,62 @@ def plot_random_replication(replication_dir: Path, output_dir: Path) -> None:
     save_figure(fig, output_dir / "random_replication.svg")
 
 
+def plot_weight_swap(
+    swap_dir: Path,
+    output_dir: Path,
+    training_dir: Path = Path("results/training"),
+    long_training_dir: Path = Path("results/training_long"),
+) -> None:
+    """Plot the survival effect of swapping each weight, with one panel per search seed."""
+    summary = json.loads((swap_dir / "summary.json").read_text(encoding="utf-8"))
+    names = {"danger": "Danger", "shoot_opportunity": "Shoot", "movement_cost": "Movement cost"}
+    color = policy_color("random")
+    search_seeds = summary["search_seeds"]
+
+    fig, axes = plt.subplots(
+        1, len(search_seeds), figsize=(11.5, 3.4), sharex=True, squeeze=False, layout="constrained"
+    )
+    for ax, search_seed in zip(axes[0], search_seeds):
+        short = load_weights(training_dir / "random" / str(search_seed) / "weights.json")
+        long = load_weights(long_training_dir / "random" / str(search_seed) / "weights.json")
+        effects = [row for row in summary["effects"] if row["search_seed"] == search_seed]
+        labels = []
+        ax.axvline(0, color="#77828c", linestyle="--", linewidth=1)
+        for index, row in enumerate(effects):
+            name = row["effect"]
+            ax.plot(
+                row["ci95_bonferroni"], [index, index], color=color, linewidth=1.3, alpha=0.55,
+                marker="|", markersize=7, zorder=1,
+            )
+            ax.hlines(index, *row["ci95"], color=color, linewidth=3.0, zorder=2)
+            ax.scatter(row["mean_difference_minutes"], index, color=color, s=40, zorder=3)
+            ax.annotate(
+                f"{row['mean_difference_minutes']:+.1f}", (row["mean_difference_minutes"], index),
+                xytext=(0, 8), textcoords="offset points", ha="center", fontsize=8.5, color="#20313d",
+                bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.88, "pad": 0.6},
+            )
+            labels.append(
+                f"{names[name]}\n{getattr(short, name):.2f} → {getattr(long, name):.2f}"
+                if name in names
+                else "Danger ×\nmovement cost"
+            )
+        ax.set_yticks(range(len(labels)), labels, fontsize=8.5)
+        ax.set_ylim(len(labels) - 0.5, -0.6)
+        ax.set_title(f"Search seed {search_seed}", loc="left")
+        ax.grid(axis="x", alpha=0.25)
+        ax.set_axisbelow(True)
+    fig.supxlabel("Change in mean survival (minutes)", fontsize=10)
+    fig.legend(
+        handles=[
+            Line2D([], [], color="#49545e", linewidth=3.0, label="95% CI"),
+            Line2D([], [], color="#49545e", linewidth=1.3, alpha=0.55, marker="|", markersize=7,
+                   label="Bonferroni 95% CI"),
+        ],
+        loc="outside upper right", ncols=2, frameon=False, fontsize="small",
+    )
+    save_figure(fig, output_dir / "weight_swap.svg")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate the report figures (requires Matplotlib 3.9+).")
     parser.add_argument("--training-dir", type=Path, default=Path("results/training"))
@@ -491,6 +548,8 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("results/figures"))
     parser.add_argument("--survival-holdout-dir", type=Path, default=Path("results/survival_holdout"))
     parser.add_argument("--replication-dir", type=Path, default=Path("results/random_replication_extended/evaluation"))
+    parser.add_argument("--long-training-dir", type=Path, default=Path("results/training_long"))
+    parser.add_argument("--weight-swap-dir", type=Path, default=Path("results/weight_swap"))
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing figures in --output-dir.")
     args = parser.parse_args()
 
@@ -504,6 +563,8 @@ def main() -> None:
         output_paths.append(args.output_dir / "survival_holdout.svg")
     if (args.replication_dir / "summary.json").is_file():
         output_paths.append(args.output_dir / "random_replication.svg")
+    if (args.weight_swap_dir / "summary.json").is_file():
+        output_paths.append(args.output_dir / "weight_swap.svg")
     if not args.overwrite:
         refuse_existing(parser, output_paths)
 
@@ -517,6 +578,8 @@ def main() -> None:
         plot_survival_holdout(args.survival_holdout_dir, args.output_dir)
     if (args.replication_dir / "summary.json").is_file():
         plot_random_replication(args.replication_dir, args.output_dir)
+    if (args.weight_swap_dir / "summary.json").is_file():
+        plot_weight_swap(args.weight_swap_dir, args.output_dir, args.training_dir, args.long_training_dir)
     print(f"Figures saved to {args.output_dir}")
 
 

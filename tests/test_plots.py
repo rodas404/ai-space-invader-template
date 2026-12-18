@@ -112,6 +112,17 @@ class TestPlots(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plots.plot_random_replication(bad_dir, out_dir)
 
+    def test_plot_weight_swap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            plots.plot_weight_swap(
+                REPO_ROOT / "results" / "weight_swap",
+                out_dir,
+                REPO_ROOT / "results" / "training",
+                REPO_ROOT / "results" / "training_long",
+            )
+            self._assert_nonempty_svg(out_dir / "weight_swap.svg")
+
     def test_collision_svg_is_deterministic_across_calls(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d1 = Path(tmp) / "run1"

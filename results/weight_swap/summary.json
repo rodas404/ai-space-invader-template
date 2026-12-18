@@ -1,0 +1,401 @@
+{
+  "game_seeds": [
+    2500,
+    2501,
+    2502,
+    2503,
+    2504,
+    2505,
+    2506,
+    2507,
+    2508,
+    2509,
+    2510,
+    2511,
+    2512,
+    2513,
+    2514,
+    2515,
+    2516,
+    2517,
+    2518,
+    2519,
+    2520,
+    2521,
+    2522,
+    2523,
+    2524,
+    2525,
+    2526,
+    2527,
+    2528,
+    2529
+  ],
+  "search_seeds": [
+    7,
+    17,
+    27
+  ],
+  "max_steps": 108000,
+  "fps": 30,
+  "bootstrap_seed": 2026,
+  "bootstrap_samples": 10000,
+  "bonferroni_comparisons": 12,
+  "config_letters": [
+    "danger",
+    "shoot_opportunity",
+    "movement_cost"
+  ],
+  "configurations": [
+    {
+      "search_seed": 7,
+      "config": "SSS",
+      "restricted_mean_survival_minutes": 51.69205555555555,
+      "std_across_game_seeds": 15.011669976600778,
+      "reached_limit": 19,
+      "games": 30
+    },
+    {
+      "search_seed": 7,
+      "config": "SSL",
+      "restricted_mean_survival_minutes": 55.66298148148148,
+      "std_across_game_seeds": 11.53668436475758,
+      "reached_limit": 24,
+      "games": 30
+    },
+    {
+      "search_seed": 7,
+      "config": "SLS",
+      "restricted_mean_survival_minutes": 51.264462962962966,
+      "std_across_game_seeds": 14.44871178674304,
+      "reached_limit": 18,
+      "games": 30
+    },
+    {
+      "search_seed": 7,
+      "config": "SLL",
+      "restricted_mean_survival_minutes": 55.03422222222222,
+      "std_across_game_seeds": 10.343594370420137,
+      "reached_limit": 23,
+      "games": 30
+    },
+    {
+      "search_seed": 7,
+      "config": "LSS",
+      "restricted_mean_survival_minutes": 40.940425925925915,
+      "std_across_game_seeds": 17.020061104025018,
+      "reached_limit": 7,
+      "games": 30
+    },
+    {
+      "search_seed": 7,
+      "config": "LSL",
+      "restricted_mean_survival_minutes": 52.58414814814815,
+      "std_across_game_seeds": 13.329577466481705,
+      "reached_limit": 21,
+      "games": 30
+    },
+    {
+      "search_seed": 7,
+      "config": "LLS",
+      "restricted_mean_survival_minutes": 38.66268518518518,
+      "std_across_game_seeds": 18.074861389874105,
+      "reached_limit": 7,
+      "games": 30
+    },
+    {
+      "search_seed": 7,
+      "config": "LLL",
+      "restricted_mean_survival_minutes": 50.61233333333333,
+      "std_across_game_seeds": 13.812472192452104,
+      "reached_limit": 17,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "SSS",
+      "restricted_mean_survival_minutes": 17.80627777777778,
+      "std_across_game_seeds": 10.343926544140514,
+      "reached_limit": 0,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "SSL",
+      "restricted_mean_survival_minutes": 56.84407407407407,
+      "std_across_game_seeds": 9.035860878071414,
+      "reached_limit": 24,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "SLS",
+      "restricted_mean_survival_minutes": 17.589796296296296,
+      "std_across_game_seeds": 10.39055060212458,
+      "reached_limit": 0,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "SLL",
+      "restricted_mean_survival_minutes": 55.737870370370366,
+      "std_across_game_seeds": 11.38215135169991,
+      "reached_limit": 26,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "LSS",
+      "restricted_mean_survival_minutes": 1.8300555555555555,
+      "std_across_game_seeds": 0.9419880310371698,
+      "reached_limit": 0,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "LSL",
+      "restricted_mean_survival_minutes": 45.718833333333336,
+      "std_across_game_seeds": 16.425548095362842,
+      "reached_limit": 14,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "LLS",
+      "restricted_mean_survival_minutes": 1.848925925925926,
+      "std_across_game_seeds": 0.9510591878678581,
+      "reached_limit": 0,
+      "games": 30
+    },
+    {
+      "search_seed": 17,
+      "config": "LLL",
+      "restricted_mean_survival_minutes": 45.809462962962954,
+      "std_across_game_seeds": 16.55906288125606,
+      "reached_limit": 14,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "SSS",
+      "restricted_mean_survival_minutes": 8.438148148148146,
+      "std_across_game_seeds": 4.8836811960830495,
+      "reached_limit": 0,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "SSL",
+      "restricted_mean_survival_minutes": 51.56257407407408,
+      "std_across_game_seeds": 16.084359361844548,
+      "reached_limit": 22,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "SLS",
+      "restricted_mean_survival_minutes": 8.192407407407407,
+      "std_across_game_seeds": 4.805763774935222,
+      "reached_limit": 0,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "SLL",
+      "restricted_mean_survival_minutes": 52.652833333333334,
+      "std_across_game_seeds": 12.98944542835396,
+      "reached_limit": 16,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "LSS",
+      "restricted_mean_survival_minutes": 59.41918518518518,
+      "std_across_game_seeds": 2.6816354731472156,
+      "reached_limit": 27,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "LSL",
+      "restricted_mean_survival_minutes": 57.46155555555554,
+      "std_across_game_seeds": 7.260874845405826,
+      "reached_limit": 26,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "LLS",
+      "restricted_mean_survival_minutes": 60.0,
+      "std_across_game_seeds": 0.0,
+      "reached_limit": 30,
+      "games": 30
+    },
+    {
+      "search_seed": 27,
+      "config": "LLL",
+      "restricted_mean_survival_minutes": 59.09711111111111,
+      "std_across_game_seeds": 3.564401016470427,
+      "reached_limit": 28,
+      "games": 30
+    }
+  ],
+  "effects": [
+    {
+      "search_seed": 7,
+      "effect": "danger",
+      "mean_difference_minutes": -7.713532407407408,
+      "ci95": [
+        -11.578911921296296,
+        -3.7815418981481494
+      ],
+      "ci95_bonferroni": [
+        -13.091758275462961,
+        -2.0792124421296014
+      ]
+    },
+    {
+      "search_seed": 7,
+      "effect": "shoot_opportunity",
+      "mean_difference_minutes": -1.326476851851852,
+      "ci95": [
+        -4.292851851851851,
+        1.3710162037037028
+      ],
+      "ci95_bonferroni": [
+        -5.609826475694446,
+        2.44936990740741
+      ]
+    },
+    {
+      "search_seed": 7,
+      "effect": "movement_cost",
+      "mean_difference_minutes": 7.8335138888888896,
+      "ci95": [
+        2.4838545138888892,
+        12.735486921296296
+      ],
+      "ci95_bonferroni": [
+        -0.27813758680555534,
+        14.600248119212981
+      ]
+    },
+    {
+      "search_seed": 7,
+      "effect": "danger_x_movement_cost",
+      "mean_difference_minutes": 7.926342592592592,
+      "ci95": [
+        -0.3469708333333321,
+        15.968566898148145
+      ],
+      "ci95_bonferroni": [
+        -3.9698426504629616,
+        19.488057870370405
+      ]
+    },
+    {
+      "search_seed": 17,
+      "effect": "danger",
+      "mean_difference_minutes": -13.192685185185185,
+      "ci95": [
+        -16.886227199074074,
+        -9.77332048611111
+      ],
+      "ci95_bonferroni": [
+        -18.62304097222222,
+        -8.190232494212928
+      ]
+    },
+    {
+      "search_seed": 17,
+      "effect": "shoot_opportunity",
+      "mean_difference_minutes": -0.3032962962962963,
+      "ci95": [
+        -2.7488589120370372,
+        2.0231079861111105
+      ],
+      "ci95_bonferroni": [
+        -3.8259752604166666,
+        3.1334166087962974
+      ]
+    },
+    {
+      "search_seed": 17,
+      "effect": "movement_cost",
+      "mean_difference_minutes": 41.25879629629629,
+      "ci95": [
+        37.51180381944445,
+        44.741469328703694
+      ],
+      "ci95_bonferroni": [
+        35.92424403935185,
+        46.271116174768544
+      ]
+    },
+    {
+      "search_seed": 17,
+      "effect": "danger_x_movement_cost",
+      "mean_difference_minutes": 5.331722222222222,
+      "ci95": [
+        -0.5493875,
+        11.41192685185185
+      ],
+      "ci95_bonferroni": [
+        -3.3215866319444447,
+        13.968101388888927
+      ]
+    },
+    {
+      "search_seed": 27,
+      "effect": "danger",
+      "mean_difference_minutes": 28.78297222222222,
+      "ci95": [
+        26.33463564814815,
+        31.40497916666667
+      ],
+      "ci95_bonferroni": [
+        25.17395431134259,
+        33.017950202546345
+      ]
+    },
+    {
+      "search_seed": 27,
+      "effect": "shoot_opportunity",
+      "mean_difference_minutes": 0.7652222222222222,
+      "ci95": [
+        -0.844910185185185,
+        2.430080439814814
+      ],
+      "ci95_bonferroni": [
+        -1.6174558738425926,
+        3.111876475694468
+      ]
+    },
+    {
+      "search_seed": 27,
+      "effect": "movement_cost",
+      "mean_difference_minutes": 21.181083333333333,
+      "ci95": [
+        18.642488425925926,
+        23.48980115740741
+      ],
+      "ci95_bonferroni": [
+        17.400330468750003,
+        24.556549016203707
+      ]
+    },
+    {
+      "search_seed": 27,
+      "effect": "danger_x_movement_cost",
+      "mean_difference_minutes": -45.22268518518518,
+      "ci95": [
+        -50.21516967592593,
+        -39.74266134259259
+      ],
+      "ci95_bonferroni": [
+        -52.16323969907406,
+        -36.81278165509258
+      ]
+    }
+  ]
+}

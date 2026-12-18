@@ -14,7 +14,7 @@
 
 The project needs Python 3.11 or newer. We ran it under WSL with Python 3.14, NumPy 2.5, `ai-game-framework` 1.3.1 and Matplotlib 3.11.
 
-1. Create the environment and run the 84 tests:
+1. Create the environment and run the 88 tests:
 
    ```bash
    python3 -m venv venv
@@ -42,10 +42,11 @@ The project needs Python 3.11 or newer. We ran it under WSL with Python 3.14, Nu
    python3 -m experiments.survival --from-csv results/survival_holdout/survival.csv --output-dir "$out/survival_holdout"
    python3 -m experiments.random_replication --from-csv-dir results/random_replication/evaluation --output-dir "$out/rep1"
    python3 -m experiments.random_replication --extended --from-csv-dir results/random_replication_extended/evaluation --output-dir "$out/rep2"
+   python3 -m experiments.weight_swap --from-csv results/weight_swap/survival.csv --output-dir "$out/weight_swap"
    python3 -m experiments.plots --output-dir "$out/figures"
    ```
 
-4. Rerun the full evaluations from the saved weights (first five commands) and retrain one Random Search pair (last two), using the same `$out` directory:
+4. Rerun the full evaluations from the saved weights (first six commands) and retrain one Random Search pair (last two), using the same `$out` directory:
 
    ```bash
    python3 -m experiments.evaluate --workers 8 --output-dir "$out/evaluation"
@@ -53,6 +54,7 @@ The project needs Python 3.11 or newer. We ran it under WSL with Python 3.14, Nu
    python3 -m experiments.survival --workers 8 --output-dir "$out/survival_holdout_full"
    python3 -m experiments.random_replication --workers 8 --output-dir "$out/rep1_full"
    python3 -m experiments.random_replication --extended --prior-evaluation-dir "$out/rep1_full" --workers 8 --output-dir "$out/rep2_full"
+   python3 -m experiments.weight_swap --workers 8 --output-dir "$out/weight_swap_full"
    python3 -m experiments.train --method random --search-seed 7 --samples 32 --max-steps 3600 --workers 4 --output-dir "$out/train_2m"
    python3 -m experiments.train --method random --search-seed 7 --samples 32 --max-steps 18000 --workers 4 --output-dir "$out/train_10m"
    ```
@@ -162,7 +164,7 @@ Diagram 1 shows that the search only changes the weights in the utility step, so
 
 ### 3.4 Weight optimization and search space
 
-We maximize mean final score over 21 training seeds. The controller picks one action by comparing utilities. Small changes to the weights can leave every decision unchanged. Once two actions swap order, a single different move can change the rest of the game. This makes the score a poor source of gradients. All three search methods need only the scores returned by the simulator.
+We maximize the mean final score over 21 training seeds. Because the controller picks an action by comparing utilities, a small change to the weights can leave every decision unchanged, but once two actions swap order a single different move can change the rest of the game. This makes the score a poor source of gradients, so we use three search methods that need only the scores returned by the simulator.
 
 Each run evaluates the manual weights plus 32 proposals, then compares the manual weights and the five best proposals on 10 validation seeds. The highest validation mean wins, and a tie with the manual weights keeps the manual weights. Training and validation games last 2 minutes (3,600 frames) or 10 minutes (18,000 frames).
 
@@ -220,6 +222,7 @@ As Diagram 2 shows, the weights are frozen before any evaluation game is played.
 | 2200 to 2229 | 2-minute comparison of both training lengths (630 games), with 1-hour games on the first three seeds |
 | 2300 to 2329 | 1-hour holdout for the three methods (570 games) |
 | 2400 to 2429 | Random Search replication, with 2-minute and 1-hour games |
+| 2500 to 2529 | 1-hour games with swapped weights (720 games) |
 
 The search seeds are 7, 17 and 27 for the three methods. The Random Search replication adds seeds 37 to 97 (block 1) and 107 to 227 (block 2), both in steps of 10.
 
@@ -229,7 +232,7 @@ In 2-minute games we report the score, the waves cleared and the lives lost. The
 
 We pair policies by game seed. For trained policies we first average the three search runs within each game seed. For each comparison we then resample the 30 paired game seeds 10,000 times (bootstrap seed 2026) and take percentile intervals for the mean difference. These intervals describe variation across games for the fitted policies. In the Random Search replication we resample search seeds and game seeds independently to include both sources of variation.
 
-We apply the Bonferroni correction separately to each family of contrasts. On seeds 2100 to 2129, H1 has six contrasts (two baselines × three metrics), separate from the five score contrasts between weighted policies. The comparison of training lengths on seeds 2200 to 2229 and the survival holdout on seeds 2300 to 2329 each have six main contrasts.
+We apply the Bonferroni correction separately to each family of contrasts. On seeds 2100 to 2129, H1 has six contrasts (two baselines × three metrics), separate from the five score contrasts between weighted policies. The comparison of training lengths on seeds 2200 to 2229 and the survival holdout on seeds 2300 to 2329 each have six main contrasts. The weight swap on seeds 2500 to 2529 has twelve (four effects × three search seeds).
 
 The `±` in Tables 1a and 4 gives the standard deviation across 30 game seeds. Each seed contributes one game for Dummy, Scripted and the manual weights, or the mean of three search runs for each trained policy. Averaging runs can reduce the apparent spread. For the 2-minute evaluations, `std_score_by_search_run` in each `summary.json` reports the score spread of each run separately.
 
@@ -237,7 +240,7 @@ The `±` in Tables 1a and 4 gives the standard deviation across 30 game seeds. E
 
 The features are computed from each state with fixed formulas, so no scaler or statistic is fitted to data. Training and validation seeds never appear in an evaluation set.
 
-The evaluation sets were used in sequence, and some results led to new experiments. The 1-hour games on seeds 2100 to 2102 led us to try 10-minute training, which we compared on seeds 2200 to 2229 and then tested on 2300 to 2329. Random Search had the largest gain and a wide variation between search seeds, so we trained 7 new pairs and evaluated them on 2400 to 2429. The interval of that block included zero (-8.0 to +28.5 minutes), and we added 13 more pairs on the same game seeds. We report the two blocks separately and together.
+The evaluation sets were used in sequence, and some results led to new experiments. The 1-hour games on seeds 2100 to 2102 led us to try 10-minute training, which we compared on seeds 2200 to 2229 and then tested on 2300 to 2329. Random Search had the largest gain and a wide variation between search seeds, so we trained 7 new pairs and evaluated them on 2400 to 2429. The interval of that block included zero (-8.0 to +28.5 minutes), and we added 13 more pairs on the same game seeds. We report the two blocks separately and together. The weight swap of Section 5.5 came last, to explain the survival differences already seen in the holdout, and uses new game seeds.
 
 ## 5. Evaluation and conclusion
 
@@ -267,17 +270,7 @@ In the tables, 2m and 10m are the length of the training games.
 | Scripted | Waves cleared | +1.83 | [+1.07, +2.73] | [+0.83, +3.07] |
 | Scripted | Lives lost | -1.83 | [-2.17, -1.53] | [-2.27, -1.43] |
 
-All six adjusted intervals favour the manual weights. Against the stronger baseline, Scripted, the weighted agent scored higher on 25 of 30 seeds, cleared more waves on 21 and lost fewer lives on 29. The evaluator writes these comparisons to `paired_baseline_differences` in `results/evaluation/summary.json`. To recompute them from the saved games, run the following from the repository root.
-
-```python
-from pathlib import Path
-from experiments.common import read_episode_csv
-from experiments.evaluate import summarize_test
-
-rows = read_episode_csv(Path("results/evaluation/test.csv"))
-for contrast in summarize_test(rows)["paired_baseline_differences"]:
-    print(contrast)
-```
+All six adjusted intervals favour the manual weights. Against the stronger baseline, Scripted, the weighted agent scored higher on 25 of 30 seeds, cleared more waves on 21 and lost fewer lives on 29. The evaluator writes these comparisons to `paired_baseline_differences` in `results/evaluation/summary.json`. Section 4.1 of the notebook recomputes them from the saved games.
 
 Table 2 gives single games that can be replayed with `experiments.episode`, using `--agent-seed 7` for the dummy and `results/training_long/random/17/weights.json` for the trained agent.
 
@@ -379,7 +372,27 @@ A lost life returns the score to the last checkpoint, so it costs only the point
 
 Game seed 2300 shows this with search seed 27 of Random Search. After two minutes both policies have cleared 11 waves, with 2,360 points for the 2-minute training and 2,380 for the 10-minute training, but the first has one life left and the second has three. At frame 13,288 (7.4 minutes) the first policy waits while an alien dives at it and loses its last life, although moving to either side would have avoided the hit. The second policy reaches the full hour. Section 6.2 of the notebook replays this decision.
 
-The results per search seed are in `results/survival_holdout/search_seed_analysis.csv`. The largest gain is Random with seed 27, which goes from 7.1 to 58.8 minutes while danger rises from 6.25 to 18.23 and movement cost falls from 0.67 to 0.08. In the three original Random seeds, 10-minute training selected a movement cost between 0.06 and 0.09. Longer training made two runs worse. Local with seed 17 had kept the manual weights after 2-minute training and fell from 54.7 to 40.2 minutes, and DE with seed 17 fell from 60.0 to 55.6. Several weights change at the same time in every run, so we cannot say which one causes the difference in survival.
+The results per search seed are in `results/survival_holdout/search_seed_analysis.csv`. The largest gain is Random with seed 27, which goes from 7.1 to 58.8 minutes while danger rises from 6.25 to 18.23 and movement cost falls from 0.67 to 0.08. In the three original Random seeds, 10-minute training selected a movement cost between 0.06 and 0.09. Longer training made two runs worse. Local with seed 17 had kept the manual weights after 2-minute training and fell from 54.7 to 40.2 minutes, and DE with seed 17 fell from 60.0 to 55.6. Several weights change at the same time in every run, so this comparison does not say which one causes the difference in survival.
+
+To find out which weight makes the difference, we took the two agents of each original Random Search seed and swapped their weights. Danger, shoot opportunity and movement cost each take the value from 2-minute or from 10-minute training, which gives eight agents per search seed. Each agent played the same 30 new game seeds (2500 to 2529) for up to one hour, 720 games in total. The effect of a weight is the mean change in survival when only that weight goes from the 2-minute to the 10-minute value, averaged over the four combinations of the other two.
+
+*Table 7. Mean survival in minutes by origin of the danger weight and the movement cost, averaged over the two shoot weights (`results/weight_swap/summary.json`).*
+
+| Search seed | Both from 2m | Only movement cost from 10m | Only danger from 10m | Both from 10m |
+|:--|--:|--:|--:|--:|
+| 7 | 51.5 | 55.3 | 39.8 | 51.6 |
+| 17 | 17.7 | 56.3 | 1.8 | 45.8 |
+| 27 | 8.3 | 52.1 | 59.7 | 58.3 |
+
+![Effect of swapping each weight](results/figures/weight_swap.svg)
+
+*Figure 7. Change in mean survival when each weight goes from its 2-minute to its 10-minute training value, with 95% and Bonferroni intervals over 30 game seeds. The last row is the interaction, the effect of movement cost with the 10-minute danger weight minus its effect with the 2-minute one.*
+
+Figure 7 shows that movement cost and danger explain the differences. The lower movement cost increases survival by 41.3 minutes in seed 17 and 21.2 in seed 27. In seed 7, where the cost was already low, the gain is 7.8 minutes and its Bonferroni interval includes zero. The danger weight also matters, and survival follows its direction. Raising it in seed 27 adds 28.8 minutes, while 10-minute training lowered it in seeds 7 and 17, which costs 7.7 and 13.2 minutes. Shoot opportunity has no clear effect in any seed.
+
+The lower movement cost does not need a higher danger weight to help. In seed 27 either change alone takes mean survival from 8.3 to more than 50 minutes, and making both adds little, which is why the interaction is -45.2 minutes. Part of it comes from the 60-minute limit, since agents near the limit have no room to improve. In seeds 7 and 17 the interaction intervals include zero.
+
+This agrees with the decision rule of Section 3.3, in which the agent dodges when the drop in weighted danger is larger than the movement cost. What counts is then the movement cost relative to the danger weight. The agents in which this ratio is at least 0.08 survive 17.8 minutes or less on average, and those in which it is at most 0.04 survive 38.7 or more. We noticed this pattern after seeing the results, and it covers only these three pairs of agents.
 
 ### 5.6 Answers to the hypotheses and conclusion
 
@@ -388,7 +401,7 @@ The results per search seed are in `results/survival_holdout/search_seed_analysi
 * H3 holds on average across the three original search seeds, with mean survival gains of 29.9 minutes for Random, 10.0 for Local and 9.2 for DE. All three adjusted intervals exclude zero, although Local and DE each did worse on search seed 17.
 * H4 is supported by the 13 new pairs in block 2, which gained an average of 20.7 minutes of survival with longer training. Across both blocks, 10 of 20 pairs improved, 6 tied and 4 got worse.
 
-The clearest benefit of longer training appeared in survival. Across the 20 Random Search pairs, increasing the training horizon from 2 to 10 minutes raised mean survival within the hour by 16.8 minutes (95% CI [6.8, 27.2]), while the mean score at two minutes changed by just −1.8 points. The benefit varied with the search seed. We found no clear advantage over the manual weights in either score or survival.
+The clearest benefit of longer training appeared in survival. Across the 20 Random Search pairs, increasing the training horizon from 2 to 10 minutes raised mean survival within the hour by 16.8 minutes (95% CI [6.8, 27.2]), while the mean score at two minutes changed by just −1.8 points. The benefit varied with the search seed. In the three original Random Search pairs, agents survived longer on average with a lower movement cost and with a higher danger weight, while the shoot weight had no clear effect. We found no clear advantage over the manual weights in either score or survival.
 
 ### 5.7 Limits
 
@@ -402,7 +415,7 @@ The clearest benefit of longer training appeared in survival. Across the 20 Rand
 
 ### 5.8 Next steps
 
-We would replicate Local Search and DE with more search seeds and compare the optimizers with the same number of simulated frames. We would also change danger and movement cost one at a time to find out which one affects survival, add a prediction of the alien's position to the alignment feature, and raise the 60-minute limit to separate the best policies.
+We would replicate Local Search and DE with more search seeds and compare the optimizers with the same number of simulated frames. We would also test the ratio between movement cost and danger on a grid of values chosen in advance, add a prediction of the alien's position to the alignment feature, and raise the 60-minute limit to separate the best policies.
 
 ## 6. Issues (Space Invaders)
 
@@ -432,9 +445,9 @@ for step in range(1, 30):
 
 ![Missed low-FPS collision](results/figures/collision.svg)
 
-*Figure 7. Path of alien 7 between frames 28 and 29 at 4 FPS (seed 42). It crosses the collision radius of the ship and no life is lost.*
+*Figure 8. Path of alien 7 between frames 28 and 29 at 4 FPS (seed 42). It crosses the collision radius of the ship and no life is lost.*
 
-In Figure 7 the alien goes through the ship at `(5, 0)` between the two frames. With an alien placed at `(5.0, 0.85)` and diving at speed 14, the collision is missed at 4, 5, 6 and 8 FPS and detected at 9, 10 and 30 FPS.
+In Figure 8 the alien goes through the ship at `(5, 0)` between the two frames. With an alien placed at `(5.0, 0.85)` and diving at speed 14, the collision is missed at 4, 5, 6 and 8 FPS and detected at 9, 10 and 30 FPS.
 
 At the default 30 FPS, seed 2202 reproduces a grazing collision using only legal moves. Starting at frame 1, move west for four frames, move east once at frame 113 and wait on every other frame. The ship is stationary at `(2, 0)` as alien 4 passes it. The code projects the ship's position onto the segment between frames 121 and 122 and clamps the projection to the segment.
 
@@ -468,8 +481,6 @@ lives after frame 123 = 3
 ```
 
 Both sampled distances exceed 0.8, but the alien passes inside the radius between samples. A continuous collision check would cost the player a life. The current game ends the dive at frame 123 with all three lives intact.
-
-We also replayed the 630 episodes in `results/evaluation_long/test.csv` at 30 FPS. We checked segments up to ground level where the ship stayed in the same column, the diving alien remained active and the game recorded no life loss. We found no missed crossings of this kind. The example uses a different action sequence on the same seed. Frames where the ship moved and the 1-hour survival runs remain unchecked.
 
 ### 6.2 Start does not restart the game after Game Over (`server/server.py`)
 

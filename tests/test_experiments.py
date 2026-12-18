@@ -19,7 +19,14 @@ import numpy as np
 from agents.dummy_agent import DummyAgent
 from agents.scripted_agent import ScriptedAgent
 from agents.weighted_agent import WeightedAgent, Weights
-from experiments import episode as episode_mod, evaluate, random_replication, survival, train as train_mod
+from experiments import (
+    episode as episode_mod,
+    evaluate,
+    random_replication,
+    survival,
+    train as train_mod,
+    weight_swap,
+)
 from experiments.common import (
     Policy,
     infer_max_steps,
@@ -529,6 +536,43 @@ class TestSurvivalModule(unittest.TestCase):
 
         eval_survival = read_episode_csv(REPO_ROOT / "results" / "evaluation" / "survival.csv")
         self.assertEqual(survival.summarize_by_search_seed(eval_survival), [])
+
+
+class TestWeightSwapModule(unittest.TestCase):
+    def test_swap_policies_include_both_trained_agents(self) -> None:
+        results = REPO_ROOT / "results"
+        policies = weight_swap.swap_policies(results / "training", results / "training_long")
+        self.assertEqual(len(policies), 24)
+        by_key = {(policy.search_seed, policy.name): policy.weights for policy in policies}
+        for seed in (7, 17, 27):
+            for config, directory in (("SSS", "training"), ("LLL", "training_long")):
+                saved = json.loads((results / directory / "random" / str(seed) / "weights.json").read_text())
+                self.assertEqual(by_key[seed, f"swap_{config}"], Weights(**saved))
+
+        short, long = Weights(1.0, 2.0, 1.0, 3.0), Weights(10.0, 20.0, 1.0, 30.0)
+        self.assertEqual(weight_swap.swap_weights(short, long, "LSS"), Weights(10.0, 2.0, 1.0, 3.0))
+        self.assertEqual(weight_swap.swap_weights(short, long, "SLS"), Weights(1.0, 20.0, 1.0, 3.0))
+        self.assertEqual(weight_swap.swap_weights(short, long, "SSL"), Weights(1.0, 2.0, 1.0, 30.0))
+        with self.assertRaises(ValueError):
+            weight_swap.swap_weights(short, long, "XSS")
+
+    def test_effects_recover_known_values(self) -> None:
+        # survival = 10 + 4 danger + 1 shoot + 6 movement - 3 danger * movement
+        danger, shoot, movement = np.meshgrid([0, 1], [0, 1], [0, 1], indexing="ij")
+        minutes = 10 + 4 * danger + shoot + 6 * movement - 3 * danger * movement
+        deltas = weight_swap.effect_deltas(np.repeat(minutes[..., None], 5, axis=-1).astype(float))
+        expected = {"danger": 2.5, "shoot_opportunity": 1.0, "movement_cost": 4.5, "danger_x_movement_cost": -3.0}
+        self.assertEqual(list(deltas), list(expected))
+        for name, value in expected.items():
+            np.testing.assert_allclose(deltas[name], np.full(5, value))
+
+    def test_committed_summary_reproduced_and_incomplete_rows_rejected(self) -> None:
+        base = REPO_ROOT / "results" / "weight_swap"
+        rows = read_episode_csv(base / "survival.csv")
+        self.assertEqual(weight_swap.summarize(rows), json.loads((base / "summary.json").read_text(encoding="utf-8")))
+        for bad_rows in ([], rows[:-1], [*rows, rows[0]], [*rows[:-1], rows[0]]):
+            with self.assertRaises(ValueError):
+                weight_swap.summarize(bad_rows)
 
 
 class TestRandomReplicationModule(unittest.TestCase):
