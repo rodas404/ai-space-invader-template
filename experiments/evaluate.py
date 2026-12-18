@@ -30,8 +30,20 @@ LONG_TEST_SEED_START = 2200
 SURVIVAL_SEED_COUNT = 3
 
 
+def _paired_stats(delta: np.ndarray, indices: np.ndarray, comparisons: int) -> dict[str, Any]:
+    ci95, ci95_bonf = paired_bootstrap_ci(delta, indices, bonferroni_comparisons=comparisons)
+    return {
+        "mean_difference": float(delta.mean()),
+        "ci95": ci95,
+        "ci95_bonferroni": ci95_bonf,
+        "higher_seeds": int(np.count_nonzero(delta > 0)),
+        "tied_seeds": int(np.count_nonzero(delta == 0)),
+        "lower_seeds": int(np.count_nonzero(delta < 0)),
+    }
+
+
 def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Average search runs within each game seed and resample the paired score differences."""
+    """Pair results by game seed and adjust baseline and optimizer comparisons separately."""
     if not rows:
         raise ValueError("Cannot summarize empty test rows")
     policies = tuple(dict.fromkeys(row["policy"] for row in rows))
@@ -42,7 +54,7 @@ def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
         groups[row["policy"], row["game_seed"]].append(row)
 
     summaries: dict[str, dict[str, dict[str, float]]] = {}
-    scores_by_seed: dict[str, np.ndarray] = {}
+    by_seed: dict[str, dict[str, np.ndarray]] = {}
     for name in policies:
         averages = {
             metric: [mean(row[metric] for row in groups[name, seed]) for seed in seeds]
@@ -55,29 +67,31 @@ def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
             }
             for metric, values in averages.items()
         }
-        scores_by_seed[name] = np.asarray(averages["score"])
+        by_seed[name] = {metric: np.asarray(values) for metric, values in averages.items()}
 
     if any(f"{method}_long" in policies for method in METHODS):
         raw_comparisons = [(f"{method}_long", reference) for method in METHODS for reference in ("manual", method)]
     else:
         raw_comparisons = [(method, "manual") for method in METHODS] + [("local", "random"), ("de", "random")]
-    comparisons = [(name, ref) for name, ref in raw_comparisons if name in scores_by_seed and ref in scores_by_seed]
+    comparisons = [(name, ref) for name, ref in raw_comparisons if name in by_seed and ref in by_seed]
 
     indices = bootstrap_indices(len(seeds))
     paired = []
     for name, reference in comparisons:
-        delta = scores_by_seed[name] - scores_by_seed[reference]
-        ci95, ci95_bonf = paired_bootstrap_ci(delta, indices, bonferroni_comparisons=len(comparisons))
-        paired.append({
-            "policy": name,
-            "reference": reference,
-            "mean_difference": float(delta.mean()),
-            "ci95": ci95,
-            "ci95_bonferroni": ci95_bonf,
-            "higher_seeds": int(np.count_nonzero(delta > 0)),
-            "tied_seeds": int(np.count_nonzero(delta == 0)),
-            "lower_seeds": int(np.count_nonzero(delta < 0)),
-        })
+        delta = by_seed[name]["score"] - by_seed[reference]["score"]
+        paired.append({"policy": name, "reference": reference, **_paired_stats(delta, indices, len(comparisons))})
+
+    baselines = [ref for ref in ("dummy", "scripted") if "manual" in by_seed and ref in by_seed]
+    baseline_differences = []
+    for reference in baselines:
+        for metric in METRICS:
+            delta = by_seed["manual"][metric] - by_seed[reference][metric]
+            baseline_differences.append({
+                "policy": "manual",
+                "reference": reference,
+                "metric": metric,
+                **_paired_stats(delta, indices, len(baselines) * len(METRICS)),
+            })
 
     run_scores: dict[str, dict[str, list[int]]] = {}
     for method in policies:
@@ -104,6 +118,7 @@ def summarize_test(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "bootstrap_seed": BOOTSTRAP_SEED,
         "bootstrap_samples": BOOTSTRAP_SAMPLES,
         "paired_score_differences": paired,
+        "paired_baseline_differences": baseline_differences,
     }
 
 

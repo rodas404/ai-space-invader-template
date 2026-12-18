@@ -398,6 +398,21 @@ class TestEvaluateModule(unittest.TestCase):
         self.assertIn("99", summary["std_score_by_search_run"]["random"])
         self.assertEqual(summary["mean_score_by_search_run"]["random"]["99"], 120)
 
+    def test_baseline_contrasts_pair_game_seeds_and_adjust_six_intervals(self) -> None:
+        rows = read_episode_csv(REPO_ROOT / "results/evaluation/test.csv")
+        summary = evaluate.summarize_test(list(reversed(rows)))
+        contrasts = summary["paired_baseline_differences"]
+        self.assertEqual(len(contrasts), 6)
+        indices = np.random.default_rng(2026).integers(30, size=(10000, 30))
+        games = {(r["policy"], r["game_seed"]): r for r in rows if r["policy"] in ("manual", "scripted", "dummy")}
+        for contrast in contrasts:
+            ref, metric = contrast["reference"], contrast["metric"]
+            with self.subTest(reference=ref, metric=metric):
+                delta = np.array([games["manual", s][metric] - games[ref, s][metric] for s in range(2100, 2130)])
+                expected = np.quantile(delta[indices].mean(axis=1), [0.025 / 6, 1 - 0.025 / 6])
+                self.assertAlmostEqual(contrast["mean_difference"], delta.mean())
+                np.testing.assert_allclose(contrast["ci95_bonferroni"], expected)
+
     def test_committed_evaluation_and_long_summaries_match_csvs(self) -> None:
         for folder in ("evaluation", "evaluation_long"):
             with self.subTest(folder=folder):

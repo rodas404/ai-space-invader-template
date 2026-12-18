@@ -14,7 +14,7 @@
 
 The project needs Python 3.11 or newer. We ran it under WSL with Python 3.14, NumPy 2.5, `ai-game-framework` 1.3.1 and Matplotlib 3.11.
 
-1. Create the environment and run the 83 tests:
+1. Create the environment and run the 84 tests:
 
    ```bash
    python3 -m venv venv
@@ -162,7 +162,9 @@ Diagram 1 shows that the search only changes the weights in the utility step, so
 
 ### 3.4 Weight optimization and search space
 
-The objective is the mean final score over 21 training seeds. Each run evaluates the manual weights plus 32 proposals, then compares the manual weights and the five best proposals on 10 validation seeds. The highest validation mean wins, and a tie with the manual weights keeps the manual weights. Training and validation games last 2 minutes (3,600 frames) or 10 minutes (18,000 frames).
+We maximize mean final score over 21 training seeds. The controller picks one action by comparing utilities. Small changes to the weights can leave every decision unchanged. Once two actions swap order, a single different move can change the rest of the game. This makes the score a poor source of gradients. All three search methods need only the scores returned by the simulator.
+
+Each run evaluates the manual weights plus 32 proposals, then compares the manual weights and the five best proposals on 10 validation seeds. The highest validation mean wins, and a tie with the manual weights keeps the manual weights. Training and validation games last 2 minutes (3,600 frames) or 10 minutes (18,000 frames).
 
 | Weight | Search bounds | Manual value |
 |:--|:--:|--:|
@@ -171,9 +173,13 @@ The objective is the mean final score over 21 training seeds. Each run evaluates
 | Alignment | fixed | 1.0 |
 | Movement cost | 0.05 to 0.85 | 0.35 |
 
-Alignment is fixed because multiplying all the weights by the same positive number does not change which action wins.
+Multiplying every weight by the same positive constant preserves the action ranking, so we fix alignment at 1.0 and express the other weights relative to it. A move of one cell can improve alignment by at most 1. Keeping movement cost between 0.05 and 0.85 penalizes oscillation while leaving a full one-cell improvement worthwhile when danger is unchanged. The shooting range spans rewards below and above that unit gain for a perfectly aligned shot. The wider danger range lets the controller favour an evasive move over a well-aligned shot even when height reduces the danger term. These bounds are design choices around the manual policy. They exclude controllers that ignore a feature entirely.
 
-Random Search samples uniformly within the bounds and ignores previous scores, so a search seed produces the same 32 candidates for both training lengths. Local Search starts at the manual weights, samples within 10% of each range around the best weights so far, and moves only when the training mean improves. DE (`DE/best/1/bin`, `F = 0.6`, `CR = 0.8`) starts with 8 random vectors and runs 3 generations of 8 trials.
+Each method uses the 32 proposals differently.
+
+* Random Search tests how far uniform sampling alone can go in three dimensions. It ignores previous scores, so a search seed produces the same candidates at both training lengths.
+* Local Search tests whether small changes to a strong manual policy are enough. It samples within 10% of each range around the best weights so far, clipped to the bounds, and moves only when the training mean improves. This can miss good solutions far from the starting point.
+* Differential Evolution tests whether combining changes across weights helps. It starts with 8 random vectors and runs 3 generations of 8 trials (`DE/best/1/bin`, `F = 0.6`, `CR = 0.8`). The population provides several starting points, but the budget allows only three rounds of adaptation.
 
 ### 3.5 Training cost
 
@@ -221,9 +227,11 @@ The search seeds are 7, 17 and 27 for the three methods. The Random Search repli
 
 In 2-minute games we report the score, the waves cleared and the lives lost. The score is also the training objective. In 1-hour games we report the restricted mean survival time, which is the mean of the survival time capped at 60 minutes, because many games are still running at the limit. We add the number of games that reach the limit and the mean time to the first lost life, capped in the same way.
 
-Each game seed is played by every policy, so the comparisons are paired by seed. For seeds 2100 to 2329 we average the three search runs within each game seed and bootstrap the 30 game seeds, with 10,000 resamples. The Bonferroni intervals correct for the number of contrasts in each family, which is 5 for seeds 2100 to 2129 and 6 for the other two sets. In the replication we resample search seeds and game seeds independently, so the interval includes the variation of both.
+We pair policies by game seed. For trained policies we first average the three search runs within each game seed. For each comparison we then resample the 30 paired game seeds 10,000 times (bootstrap seed 2026) and take percentile intervals for the mean difference. These intervals describe variation across games for the fitted policies. In the Random Search replication we resample search seeds and game seeds independently to include both sources of variation.
 
-The `±` in Tables 1 and 4 is the standard deviation across the 30 game seeds of that three-run average, which is smaller than the spread of a single run. The single-run spread for the 2-minute games is in `summary.json`.
+We apply the Bonferroni correction separately to each family of contrasts. On seeds 2100 to 2129, H1 has six contrasts (two baselines × three metrics), separate from the five score contrasts between weighted policies. The comparison of training lengths on seeds 2200 to 2229 and the survival holdout on seeds 2300 to 2329 each have six main contrasts.
+
+The `±` in Tables 1a and 4 gives the standard deviation across 30 game seeds. Each seed contributes one game for Dummy, Scripted and the manual weights, or the mean of three search runs for each trained policy. Averaging runs can reduce the apparent spread. For the 2-minute evaluations, `std_score_by_search_run` in each `summary.json` reports the score spread of each run separately.
 
 ### 4.4 Preprocessing and leakage
 
@@ -237,7 +245,7 @@ The evaluation sets were used in sequence, and some results led to new experimen
 
 In the tables, 2m and 10m are the length of the training games.
 
-*Table 1. Mean ± standard deviation on 30 held-out game seeds (`results/evaluation/summary.json`).*
+*Table 1a. Mean ± standard deviation on 30 held-out game seeds (`results/evaluation/summary.json`).*
 
 | Policy | Score | Waves cleared | Lives lost |
 |:--|--:|--:|--:|
@@ -248,7 +256,28 @@ In the tables, 2m and 10m are the length of the training games.
 | Local (2m) | 2369.0 ± 73.8 | 11.21 ± 0.25 | 0.14 ± 0.23 |
 | DE (2m) | 2352.6 ± 65.8 | 11.18 ± 0.24 | 0.12 ± 0.16 |
 
-With the manual weights, the weighted agent scores higher than the dummy on all 30 game seeds and higher than the scripted agent on 25. It also loses fewer lives than the scripted agent on 29 seeds and ties on the other.
+*Table 1b. Weighted (manual) minus each baseline on the same 30 game seeds. A negative difference in lives lost favours the weighted agent.*
+
+| Baseline | Metric | Mean difference | 95% CI | Bonferroni 95% CI |
+|:--|:--|--:|--:|--:|
+| Dummy | Score | +2189.67 | [+2137.00, +2242.01] | [+2116.22, +2258.89] |
+| Dummy | Waves cleared | +10.13 | [+9.90, +10.37] | [+9.83, +10.43] |
+| Dummy | Lives lost | -2.90 | [-3.00, -2.80] | [-3.00, -2.73] |
+| Scripted | Score | +467.67 | [+291.66, +669.67] | [+238.22, +746.45] |
+| Scripted | Waves cleared | +1.83 | [+1.07, +2.73] | [+0.83, +3.07] |
+| Scripted | Lives lost | -1.83 | [-2.17, -1.53] | [-2.27, -1.43] |
+
+All six adjusted intervals favour the manual weights. Against the stronger baseline, Scripted, the weighted agent scored higher on 25 of 30 seeds, cleared more waves on 21 and lost fewer lives on 29. The evaluator writes these comparisons to `paired_baseline_differences` in `results/evaluation/summary.json`. To recompute them from the saved games, run the following from the repository root.
+
+```python
+from pathlib import Path
+from experiments.common import read_episode_csv
+from experiments.evaluate import summarize_test
+
+rows = read_episode_csv(Path("results/evaluation/test.csv"))
+for contrast in summarize_test(rows)["paired_baseline_differences"]:
+    print(contrast)
+```
 
 Table 2 gives single games that can be replayed with `experiments.episode`, using `--agent-seed 7` for the dummy and `results/training_long/random/17/weights.json` for the trained agent.
 
@@ -354,12 +383,12 @@ The results per search seed are in `results/survival_holdout/search_seed_analysi
 
 ### 5.6 Answers to the hypotheses and conclusion
 
-* H1 (confirmed): the manual weights score 2,362.3 against 1,894.7 for the scripted agent and 172.7 for the dummy, and also clear more waves and lose fewer lives.
-* H2 (inconclusive): all the intervals of the score gain over the manual weights include zero, which shows neither a gain nor equivalence.
-* H3 (supported for the three search seeds tested): survival increases by 29.9 minutes for Random, 10.0 for Local and 9.2 for DE, and all the adjusted intervals exclude zero.
-* H4 (supported on average): the gain is 20.7 minutes in the 13 pairs of block 2 and 16.8 in the 20 pairs, with 10 wins, 6 ties and 4 losses.
+* H1 is supported by all six adjusted intervals (Table 1b). On average, the manually weighted agent scored more, cleared more waves and lost fewer lives than both baselines.
+* H2 remains inconclusive because the interval for each optimizer's score difference against the manual weights includes zero after training on 2-minute games. These results establish neither an improvement nor equivalence.
+* H3 holds on average across the three original search seeds, with mean survival gains of 29.9 minutes for Random, 10.0 for Local and 9.2 for DE. All three adjusted intervals exclude zero, although Local and DE each did worse on search seed 17.
+* H4 is supported by the 13 new pairs in block 2, which gained an average of 20.7 minutes of survival with longer training. Across both blocks, 10 of 20 pairs improved, 6 tied and 4 got worse.
 
-Training on 10-minute games gives agents that survive longer in 1-hour games than training on 2-minute games, and 2-minute scores do not show the difference. None of the searches clearly beat the manual weights, in score or in survival.
+The clearest benefit of longer training appeared in survival. Across the 20 Random Search pairs, increasing the training horizon from 2 to 10 minutes raised mean survival within the hour by 16.8 minutes (95% CI [6.8, 27.2]), while the mean score at two minutes changed by just −1.8 points. The benefit varied with the search seed. We found no clear advantage over the manual weights in either score or survival.
 
 ### 5.7 Limits
 
@@ -368,7 +397,8 @@ Training on 10-minute games gives agents that survive longer in 1-hour games tha
 3. The 60-minute limit cuts the survival of the best policies.
 4. The agent aligns with the current position of the alien and does not predict where it will be when the laser arrives.
 5. We added block 2 after seeing block 1, and both use the same 30 game seeds, so block 2 tests new searches on games already used.
-6. All the results are offline. In the live game, network delay can change the frame in which an action is applied.
+6. Both horizons used 32 proposals, but longer training and validation consumed about 4.6 times as many simulated frames. The comparison cannot separate the benefit of seeing later waves from the effect of spending more compute.
+7. All the results are offline. In the live game, network delay can change the frame in which an action is applied.
 
 ### 5.8 Next steps
 
@@ -406,32 +436,40 @@ for step in range(1, 30):
 
 In Figure 7 the alien goes through the ship at `(5, 0)` between the two frames. With an alien placed at `(5.0, 0.85)` and diving at speed 14, the collision is missed at 4, 5, 6 and 8 FPS and detected at 9, 10 and 30 FPS.
 
-The second case is at 30 FPS. The alien is diving to column 5 and the ship has moved to column 6.
+At the default 30 FPS, seed 2202 reproduces a grazing collision using only legal moves. Starting at frame 1, move west for four frames, move east once at frame 113 and wait on every other frame. The ship is stationary at `(2, 0)` as alien 4 passes it. The code projects the ship's position onto the segment between frames 121 and 122 and clamps the projection to the segment.
 
 ```python
 import math
 from server.logic import SpaceInvaders
 
-game = SpaceInvaders(seed=42, fps=30)
-game.player_x = 6.0
-alien = game.aliens[0]
-alien.start_dive(5.0, speed=8.3)
-alien.x, alien.y = 5.292, 0.384
-x0, y0 = alien.x, alien.y
-game.update(1 / game.fps)
+game = SpaceInvaders(seed=2202, fps=30)
+for frame in range(1, 124):
+    if frame <= 4:
+        game.move_player("WEST")
+    elif frame == 113:
+        game.move_player("EAST")
+    game.update(1 / game.fps)
+    alien = game.aliens[4]
+    if frame == 121:
+        x0, y0 = alien.x - game.player_x, alien.y - game.player_y
+    elif frame == 122:
+        x1, y1 = alien.x - game.player_x, alien.y - game.player_y
 
-def distance(t):
-    return math.hypot(x0 + t * (alien.x - x0) - 6.0, y0 + t * (alien.y - y0))
-
-closest = min(distance(i / 1000) for i in range(1001))
-print(f"start {distance(0):.3f}, closest {closest:.3f}, end {distance(1):.3f}, lives = {game.lives}")
+dx, dy = x1 - x0, y1 - y0
+t = max(0.0, min(1.0, -(x0 * dx + y0 * dy) / (dx * dx + dy * dy)))
+closest = math.hypot(x0 + t * dx, y0 + t * dy)
+print(f"start {math.hypot(x0, y0):.6f}, closest {closest:.6f}, end {math.hypot(x1, y1):.6f}")
+print(f"lives after frame 123 = {game.lives}")
 ```
 
 ```text
-start 0.805, closest 0.795, end 0.812, lives = 3
+start 0.802809, closest 0.795265, end 0.814035
+lives after frame 123 = 3
 ```
 
-The alien is outside the radius in both frames and inside it between them, and no life is lost. Our experiments use 30 FPS, so only this second case can affect them.
+Both sampled distances exceed 0.8, but the alien passes inside the radius between samples. A continuous collision check would cost the player a life. The current game ends the dive at frame 123 with all three lives intact.
+
+We also replayed the 630 episodes in `results/evaluation_long/test.csv` at 30 FPS. We checked segments up to ground level where the ship stayed in the same column, the diving alien remained active and the game recorded no life loss. We found no missed crossings of this kind. The example uses a different action sequence on the same seed. Frames where the ship moved and the 1-hour survival runs remain unchecked.
 
 ### 6.2 Start does not restart the game after Game Over (`server/server.py`)
 

@@ -236,6 +236,110 @@
       "lower_seeds": 23
     }
   ],
+  "paired_baseline_differences": [
+    {
+      "policy": "manual",
+      "reference": "dummy",
+      "metric": "score",
+      "mean_difference": 2189.6666666666665,
+      "ci95": [
+        2137.0,
+        2242.008333333333
+      ],
+      "ci95_bonferroni": [
+        2116.2208333333333,
+        2258.8916666666664
+      ],
+      "higher_seeds": 30,
+      "tied_seeds": 0,
+      "lower_seeds": 0
+    },
+    {
+      "policy": "manual",
+      "reference": "dummy",
+      "metric": "waves_cleared",
+      "mean_difference": 10.133333333333333,
+      "ci95": [
+        9.9,
+        10.366666666666667
+      ],
+      "ci95_bonferroni": [
+        9.833333333333334,
+        10.433333333333334
+      ],
+      "higher_seeds": 30,
+      "tied_seeds": 0,
+      "lower_seeds": 0
+    },
+    {
+      "policy": "manual",
+      "reference": "dummy",
+      "metric": "lives_lost",
+      "mean_difference": -2.9,
+      "ci95": [
+        -3.0,
+        -2.8
+      ],
+      "ci95_bonferroni": [
+        -3.0,
+        -2.7333333333333334
+      ],
+      "higher_seeds": 0,
+      "tied_seeds": 0,
+      "lower_seeds": 30
+    },
+    {
+      "policy": "manual",
+      "reference": "scripted",
+      "metric": "score",
+      "mean_difference": 467.6666666666667,
+      "ci95": [
+        291.65833333333336,
+        669.6749999999998
+      ],
+      "ci95_bonferroni": [
+        238.22083333333333,
+        746.4499999999995
+      ],
+      "higher_seeds": 25,
+      "tied_seeds": 0,
+      "lower_seeds": 5
+    },
+    {
+      "policy": "manual",
+      "reference": "scripted",
+      "metric": "waves_cleared",
+      "mean_difference": 1.8333333333333333,
+      "ci95": [
+        1.0666666666666667,
+        2.7333333333333334
+      ],
+      "ci95_bonferroni": [
+        0.8333333333333334,
+        3.066666666666667
+      ],
+      "higher_seeds": 21,
+      "tied_seeds": 8,
+      "lower_seeds": 1
+    },
+    {
+      "policy": "manual",
+      "reference": "scripted",
+      "metric": "lives_lost",
+      "mean_difference": -1.8333333333333333,
+      "ci95": [
+        -2.1666666666666665,
+        -1.5333333333333334
+      ],
+      "ci95_bonferroni": [
+        -2.2666666666666666,
+        -1.4333333333333333
+      ],
+      "higher_seeds": 0,
+      "tied_seeds": 1,
+      "lower_seeds": 29
+    }
+  ],
   "survival": {
     "game_seeds": [
       2100,
