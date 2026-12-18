@@ -91,7 +91,7 @@ The state gives the positions of the player, aliens and lasers, the valid action
 
 ### 2.2 Goal and topic justification
 
-We chose Space Invaders because the agent must decide when to shoot and when to dodge without seeing where a diving alien will land, and because a seeded offline simulator lets us compare policies on the same games with the compute of a laptop. We follow the Class 02 route and tune a hand-designed controller with derivative-free search. The project asks two questions:
+We chose Space Invaders because the agent must decide when to shoot and when to dodge without seeing where a diving alien will land, and because a seeded offline simulator lets us compare policies on the same games with the compute of a laptop. We use derivative-free optimization to tune the weights of a hand-designed controller, using the mean score across simulated games as the objective. The project asks two questions:
 
 1. Does derivative-free search on 2-minute games improve the held-out score over hand-tuned weights?
 2. Does training on 10-minute games, with the same score objective, make the agent survive longer in 1-hour games?
