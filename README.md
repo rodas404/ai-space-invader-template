@@ -7,12 +7,12 @@
 | Group | G07 |
 | Students | Rodrigo Bernarda (138336, `rodrigo.bernarda@ua.pt`), Ricardo Fonseca (115776, `ric.fon@ua.pt`) |
 | Course | Fundamentos de Aprendizagem Automática (FAA, 41010), MSc in Informatics Engineering (1st year), Universidade de Aveiro, 2026/2027 |
-| Date | 2026-12-17 |
+| Date | 2026-12-18 |
 | Topic and project | Space Invaders (fork of `detiuaveiro/ai-space-invader-template`), a linear utility agent with four weights, tuned by derivative-free search on 2-minute and 10-minute games |
 
 ### How to run
 
-The project needs Python 3.11 or newer. We ran it under WSL with Python 3.14, NumPy 2.5, `ai-game-framework` 1.3.1 and Matplotlib 3.11.
+The project needs Python 3.11 or newer. The notebook uses a Python 3.15.2 kernel. We ran the tests under WSL with Python 3.14, NumPy 2.5, `ai-game-framework` 1.3.1 and Matplotlib 3.11.
 
 1. Create the environment and run the 88 tests:
 
@@ -103,7 +103,7 @@ We chose Space Invaders because the agent must decide when to shoot and when to 
 * H3: Training on 10-minute games increases survival in 1-hour games for all three search methods.
 * H4: For Random Search, the survival gain of 10-minute training also appears with new search seeds.
 
-We wrote H3 after seeing the early deaths in Figure 1, and H4 after seeing the gain of the first three Random Search seeds. Both were then tested on game seeds that had not been used before.
+The early deaths in Figure 1 motivated the longer-horizon evaluation for H3, and the variation across the first three Random Search seeds motivated the replication for H4. Each follow-up used a fresh set of game seeds.
 
 ### 2.4 Game behaviour and development
 
@@ -390,9 +390,9 @@ To find out which weight makes the difference, we took the two agents of each or
 
 Figure 7 shows that movement cost and danger explain the differences. The lower movement cost increases survival by 41.3 minutes in seed 17 and 21.2 in seed 27. In seed 7, where the cost was already low, the gain is 7.8 minutes and its Bonferroni interval includes zero. The danger weight also matters, and survival follows its direction. Raising it in seed 27 adds 28.8 minutes, while 10-minute training lowered it in seeds 7 and 17, which costs 7.7 and 13.2 minutes. Shoot opportunity has no clear effect in any seed.
 
-The lower movement cost does not need a higher danger weight to help. In seed 27 either change alone takes mean survival from 8.3 to more than 50 minutes, and making both adds little, which is why the interaction is -45.2 minutes. Part of it comes from the 60-minute limit, since agents near the limit have no room to improve. In seeds 7 and 17 the interaction intervals include zero.
+The lower movement cost does not need a higher danger weight to help. In seed 27 either change alone takes mean survival from 8.3 to more than 50 minutes, and making both adds little, which is why the interaction is -45.2 minutes. The 60-minute limit may contribute to this interaction because either change alone brings survival close to the limit. In seeds 7 and 17 the interaction intervals include zero.
 
-This agrees with the decision rule of Section 3.3, in which the agent dodges when the drop in weighted danger is larger than the movement cost. What counts is then the movement cost relative to the danger weight. The agents in which this ratio is at least 0.08 survive 17.8 minutes or less on average, and those in which it is at most 0.04 survive 38.7 or more. We noticed this pattern after seeing the results, and it covers only these three pairs of agents.
+Under the decision rule in Section 3.3, a lower movement cost makes dodging more attractive for the same reduction in danger. Alignment and shooting opportunity also influence which action wins. Agents whose ratio of movement cost to danger weight is at least 0.08 survive 17.8 minutes or less on average, and those in which it is at most 0.04 survive 38.7 or more. We noticed this pattern after seeing the results, and it covers only these three pairs of agents.
 
 ### 5.6 Answers to the hypotheses and conclusion
 

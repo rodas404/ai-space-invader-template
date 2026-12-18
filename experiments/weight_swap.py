@@ -1,4 +1,4 @@
-"""Swap weights between the 2-minute and 10-minute Random Search policies and measure survival."""
+"""Measure survival after swapping policy weights."""
 
 import argparse
 import itertools
@@ -31,7 +31,6 @@ GAME_SEEDS = tuple(range(2500, 2530))
 SWAPPED_WEIGHTS = ("danger", "shoot_opportunity", "movement_cost")
 INTERACTION = "danger_x_movement_cost"
 EFFECTS = (*SWAPPED_WEIGHTS, INTERACTION)
-# One letter per swapped weight: S takes the value of 2-minute training, L of 10-minute training.
 CONFIGS = tuple("".join(letters) for letters in itertools.product("SL", repeat=len(SWAPPED_WEIGHTS)))
 
 
